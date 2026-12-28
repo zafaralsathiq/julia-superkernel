@@ -341,4 +341,126 @@ using JWire
         @test unwrap_err(r_other).code == :io_error
         @test occursin("disk full", unwrap_err(r_other).message)
     end
+
+    @testset "end-to-end ZeroMQ loopback (shell + control + heartbeat)" begin
+        Z = JWire.ZMQ
+        function pick_free_ports(n::Int)::Vector{Int64}
+            ctx_tmp = Z.Context()
+            socks = [Z.Socket(ctx_tmp, Z.REP) for _ in 1:n]
+            ports = Int64[]
+            try
+                for s in socks
+                    Z.bind(s, "tcp://127.0.0.1:*")
+                    ep = strip(String(s.last_endpoint), ['\0', ' ', '\r', '\n'])
+                    push!(ports, parse(Int64, last(split(ep, ':'))))
+                end
+            finally
+                foreach(close, socks)
+                close(ctx_tmp)
+            end
+            return ports
+        end
+
+        function send_frames!(sock, frames::Vector{Vector{UInt8}})
+            n = length(frames)
+            for i in 1:n
+                Z.send(sock, frames[i]; more = i < n)
+            end
+        end
+
+        function recv_frames(sock)::Vector{Vector{UInt8}}
+            out = Vector{Vector{UInt8}}()
+            while true
+                push!(out, Z.recv(sock, Vector{UInt8}))
+                sock.rcvmore || break
+            end
+            return out
+        end
+
+        ports = pick_free_ports(5)
+        key = "loopback-secret"
+        conn = ConnectionInfo("127.0.0.1", "tcp", "hmac-sha256", key, ports[1], ports[2], ports[3], ports[4], ports[5])
+        cbs = KernelCallbacks(
+            (code, silent, emit_stream) -> (
+                status = "ok",
+                result_text = "2",
+                error_name = "",
+                error_value = "",
+                traceback = String[],
+            ),
+            code -> (status = "complete", indent = ""),
+            (args...) -> nothing,
+            (args...) -> nothing,
+            (args...) -> nothing,
+            "loopback-banner",
+            "1.12.7",
+        )
+
+        server_task = Threads.@spawn run_kernel(conn, cbs)
+        sleep(0.15)
+
+        ctx = Z.Context()
+        shell = Z.Socket(ctx, Z.DEALER)
+        control = Z.Socket(ctx, Z.DEALER)
+        hb = Z.Socket(ctx, Z.REQ)
+        try
+            Z.connect(shell, "tcp://127.0.0.1:$(conn.shell_port)")
+            Z.connect(control, "tcp://127.0.0.1:$(conn.control_port)")
+            Z.connect(hb, "tcp://127.0.0.1:$(conn.hb_port)")
+
+            # Heartbeat echo
+            Z.send(hb, Vector{UInt8}(codeunits("hb-ping")))
+            @test String(Z.recv(hb, Vector{UInt8})) == "hb-ping"
+
+            # Signed kernel_info_request on shell
+            ki_msg = WireMessage(
+                Vector{UInt8}[],
+                make_header("kernel_info_request", "s-loop"; msg_id = "ki-1", clock = SimClock(Int64(0))),
+                "{}",
+                "{}",
+                "{}",
+            )
+            send_frames!(shell, encode_wire_frames(ki_msg, key))
+            ki_reply = decode_wire_frames(recv_frames(shell), key)
+            @test is_ok(ki_reply)
+            @test String(JSON3.read(unwrap(ki_reply).header_json).msg_type) == "kernel_info_reply"
+            @test String(JSON3.read(unwrap(ki_reply).content_json).status) == "ok"
+
+            # Signed execute_request on shell
+            ex_msg = WireMessage(
+                Vector{UInt8}[],
+                make_header("execute_request", "s-loop"; msg_id = "ex-1", clock = SimClock(Int64(1))),
+                "{}",
+                "{}",
+                """{"code":"1 + 1","silent":false}""",
+            )
+            send_frames!(shell, encode_wire_frames(ex_msg, key))
+            ex_reply = decode_wire_frames(recv_frames(shell), key)
+            @test is_ok(ex_reply)
+            @test String(JSON3.read(unwrap(ex_reply).header_json).msg_type) == "execute_reply"
+            @test Int(JSON3.read(unwrap(ex_reply).content_json).execution_count) == 1
+
+            # Signed shutdown_request on control terminates run_kernel cleanly
+            sd_msg = WireMessage(
+                Vector{UInt8}[],
+                make_header("shutdown_request", "s-loop"; msg_id = "sd-1", clock = SimClock(Int64(2))),
+                "{}",
+                "{}",
+                """{"restart":false}""",
+            )
+            send_frames!(control, encode_wire_frames(sd_msg, key))
+            sd_reply = decode_wire_frames(recv_frames(control), key)
+            @test is_ok(sd_reply)
+            @test String(JSON3.read(unwrap(sd_reply).header_json).msg_type) == "shutdown_reply"
+            @test Bool(JSON3.read(unwrap(sd_reply).content_json).restart) === false
+        finally
+            close(hb)
+            close(control)
+            close(shell)
+            close(ctx)
+        end
+
+        srv_res = fetch(server_task)
+        @test is_ok(srv_res)
+    end
 end

@@ -636,7 +636,7 @@ function _recv_multipart(sock::ZMQ.Socket)::Vector{Vector{UInt8}}
     frames = Vector{Vector{UInt8}}()
     while true
         push!(frames, ZMQ.recv(sock, Vector{UInt8}))
-        ZMQ.ismore(sock) || break
+        sock.rcvmore || break
     end
     return frames
 end
@@ -710,28 +710,32 @@ function run_kernel(
         end
 
         try
-            while !shutdown[]
-                frames = _recv_multipart(shell)
-                decoded = decode_wire_frames(frames, conn.key)
-                if is_err(decoded)
-                    @warn "JWire rejected malformed frame" error = unwrap_err(decoded)
-                    continue
+            try
+                while !shutdown[]
+                    frames = _recv_multipart(shell)
+                    decoded = decode_wire_frames(frames, conn.key)
+                    if is_err(decoded)
+                        @warn "JWire rejected malformed frame" error = unwrap_err(decoded)
+                        continue
+                    end
+                    reply_fn = (out::WireMessage) -> _send_multipart(shell, encode_wire_frames(out, conn.key))
+                    res = dispatch_shell_message!(
+                        unwrap(decoded),
+                        session,
+                        execution_count_ref,
+                        comm_targets,
+                        callbacks,
+                        reply_fn,
+                        publish_fn,
+                    )
+                    if is_ok(res) && unwrap(res) === true
+                        shutdown[] = true
+                    elseif is_err(res)
+                        @warn "JWire dispatch error" error = unwrap_err(res)
+                    end
                 end
-                reply_fn = (out::WireMessage) -> _send_multipart(shell, encode_wire_frames(out, conn.key))
-                res = dispatch_shell_message!(
-                    unwrap(decoded),
-                    session,
-                    execution_count_ref,
-                    comm_targets,
-                    callbacks,
-                    reply_fn,
-                    publish_fn,
-                )
-                if is_ok(res) && unwrap(res) === true
-                    shutdown[] = true
-                elseif is_err(res)
-                    @warn "JWire dispatch error" error = unwrap_err(res)
-                end
+            catch e
+                shutdown[] || rethrow(e)
             end
         finally
             shutdown[] = true
