@@ -1,0 +1,12 @@
+name = "jcheck"
+uuid = "c4b1e8a2-7f3d-4e91-a2b5-6c8d9e0f1a2b"
+version = "0.1.0"
+
+[deps]
+StrictCore = "8dec87b5-f992-4bcf-a31b-618e79df176b"
+
+[extras]
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Test"]

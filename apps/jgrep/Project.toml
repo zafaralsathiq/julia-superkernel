@@ -1,0 +1,12 @@
+name = "jgrep"
+uuid = "d5c2f9b3-8a4e-4f02-b3c6-7d9e0f1a2b3c"
+version = "0.1.0"
+
+[deps]
+StrictCore = "8dec87b5-f992-4bcf-a31b-618e79df176b"
+
+[extras]
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Test"]

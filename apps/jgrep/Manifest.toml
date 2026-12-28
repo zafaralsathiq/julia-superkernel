@@ -1,0 +1,16 @@
+# This file is machine-generated - editing it directly is not advised
+
+julia_version = "1.12.7"
+manifest_format = "2.0"
+project_hash = "14a98d9eb36ad677ac56d3db388e7d5aa7878bac"
+
+[[deps.StrictCore]]
+path = "../../packages/StrictCore.jl"
+uuid = "8dec87b5-f992-4bcf-a31b-618e79df176b"
+version = "0.1.0"
+
+[[deps.jgrep]]
+deps = ["StrictCore"]
+path = "."
+uuid = "d5c2f9b3-8a4e-4f02-b3c6-7d9e0f1a2b3c"
+version = "0.1.0"
