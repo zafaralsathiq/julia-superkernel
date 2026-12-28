@@ -12,7 +12,7 @@ export register_comm_target!, route_comm_open!, route_comm_msg!, route_comm_clos
 export try_wire, parse_connection_json, parse_connection_file
 export sign_frames, verify_signature, encode_wire_frames, decode_wire_frames
 export make_header, jsonrpc_result, jsonrpc_error, jsonrpc_notification, parse_jsonrpc_frame
-export send_comm_msg!, send_comm_event!, send_comm_error!, with_busy_idle, dispatch_shell_message!
+export send_comm_msg!, send_comm_event!, send_comm_error!, with_busy_idle, dispatch_shell_message!, dispatch_control_message!
 export run_kernel
 
 const DELIMITER = Vector{UInt8}(codeunits("<IDS|MSG>"))
@@ -515,6 +515,40 @@ function dispatch_shell_message!(
     return is_ok(res) ? Ok{Bool,WireError}(unwrap(res)::Bool) : Err{Bool,WireError}(unwrap_err(res)::WireError)
 end
 
+"""
+Handles `shutdown_request` and `interrupt_request` on the Jupyter `control` channel.
+Returns `Union{Ok{Bool,WireError},Err{Bool,WireError}}` where `true` signals shutdown.
+"""
+function dispatch_control_message!(
+    msg::WireMessage,
+    session::String,
+    reply_fn::Function,
+    publish_fn::Function;
+    on_interrupt::Function = () -> nothing,
+)::Union{Ok{Bool,WireError},Err{Bool,WireError}}
+    res = try_wire(:control_dispatch_error) do
+        header = JSON3.read(msg.header_json)
+        content = JSON3.read(msg.content_json)
+        msg_type = String(header.msg_type)
+
+        with_busy_idle(publish_fn, session, msg.header_json) do
+            if msg_type == "shutdown_request"
+                restart = Bool(get(content, :restart, false))
+                reply_content = JSON3.write(Dict("status" => "ok", "restart" => restart))
+                reply_fn(WireMessage(msg.identities, make_header("shutdown_reply", session), msg.header_json, "{}", reply_content))
+                return true
+            elseif msg_type == "interrupt_request"
+                on_interrupt()
+                reply_content = JSON3.write(Dict("status" => "ok"))
+                reply_fn(WireMessage(msg.identities, make_header("interrupt_reply", session), msg.header_json, "{}", reply_content))
+                return false
+            end
+            return false
+        end
+    end
+    return is_ok(res) ? Ok{Bool,WireError}(unwrap(res)::Bool) : Err{Bool,WireError}(unwrap_err(res)::WireError)
+end
+
 function _send_multipart(sock::ZMQ.Socket, frames::Vector{Vector{UInt8}})
     n = length(frames)
     for i in 1:n
@@ -564,7 +598,33 @@ function run_kernel(conn::ConnectionInfo, callbacks::KernelCallbacks)::Result
                 try
                     bytes = ZMQ.recv(hb, Vector{UInt8})
                     ZMQ.send(hb, bytes)
-                catch
+                catch e
+                    shutdown[] || @warn "JWire heartbeat stopped" error = sprint(showerror, e)
+                    break
+                end
+            end
+        end
+
+        control_task = Threads.@spawn begin
+            while !shutdown[]
+                try
+                    frames = _recv_multipart(control)
+                    decoded = decode_wire_frames(frames, conn.key)
+                    if is_err(decoded)
+                        @warn "JWire rejected malformed control frame" error = unwrap_err(decoded)
+                        continue
+                    end
+                    ctl_reply = (out::WireMessage) -> _send_multipart(control, encode_wire_frames(out, conn.key))
+                    res = dispatch_control_message!(unwrap(decoded), session, ctl_reply, publish_fn)
+                    if is_ok(res) && unwrap(res) === true
+                        shutdown[] = true
+                        close(shell)
+                        break
+                    elseif is_err(res)
+                        @warn "JWire control dispatch error" error = unwrap_err(res)
+                    end
+                catch e
+                    shutdown[] || @warn "JWire control loop stopped" error = sprint(showerror, e)
                     break
                 end
             end
@@ -596,13 +656,14 @@ function run_kernel(conn::ConnectionInfo, callbacks::KernelCallbacks)::Result
             end
         finally
             shutdown[] = true
-            close(hb)
-            close(stdin_sock)
-            close(control)
-            close(iopub)
-            close(shell)
+            isopen(hb) && close(hb)
+            isopen(stdin_sock) && close(stdin_sock)
+            isopen(control) && close(control)
+            isopen(iopub) && close(iopub)
+            isopen(shell) && close(shell)
             close(ctx)
             wait(hb_task)
+            wait(control_task)
         end
         nothing
     end

@@ -269,4 +269,35 @@ using JWire
         comms = JSON3.read(replies[1].content_json).comms
         @test haskey(comms, :v1) && !haskey(comms, :p1)
     end
+
+    @testset "control channel shutdown and interrupt" begin
+        replies = WireMessage[]
+        published = WireMessage[]
+        interrupted = Ref(false)
+
+        int_msg = WireMessage(
+            [Vector{UInt8}(codeunits("ctl-id"))],
+            """{"msg_id":"int-1","msg_type":"interrupt_request","session":"s1"}""",
+            "{}",
+            "{}",
+            "{}",
+        )
+        r_int = dispatch_control_message!(int_msg, "s1", m -> push!(replies, m), m -> push!(published, m); on_interrupt = () -> (interrupted[] = true))
+        @test is_ok(r_int) && unwrap(r_int) === false
+        @test interrupted[] == true
+        @test String(JSON3.read(replies[1].header_json).msg_type) == "interrupt_reply"
+        @test String(JSON3.read(replies[1].content_json).status) == "ok"
+
+        sd_msg = WireMessage(
+            [Vector{UInt8}(codeunits("ctl-id"))],
+            """{"msg_id":"sd-ctl-1","msg_type":"shutdown_request","session":"s1"}""",
+            "{}",
+            "{}",
+            """{"restart":true}""",
+        )
+        r_sd = dispatch_control_message!(sd_msg, "s1", m -> push!(replies, m), m -> push!(published, m))
+        @test is_ok(r_sd) && unwrap(r_sd) === true
+        @test String(JSON3.read(replies[2].header_json).msg_type) == "shutdown_reply"
+        @test Bool(JSON3.read(replies[2].content_json).restart) === true
+    end
 end
