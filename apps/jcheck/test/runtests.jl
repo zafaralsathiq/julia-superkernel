@@ -16,6 +16,12 @@ using jcheck
         @test is_err(parse_cli_args(String[]))
         @test is_err(parse_cli_args(["--format=xml", "a.jl"]))
         @test is_err(parse_cli_args(["--bogus", "a.jl"]))
+
+        r_stdin = parse_cli_args(["--stdin", "--strict-ffi"])
+        @test is_ok(r_stdin)
+        @test unwrap(r_stdin).stdin_mode == true
+        @test unwrap(r_stdin).strict_ffi == true
+        @test isempty(unwrap(r_stdin).paths)
     end
 
     @testset "silent_catch and parse_error" begin

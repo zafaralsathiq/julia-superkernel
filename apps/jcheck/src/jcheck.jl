@@ -40,6 +40,7 @@ end
     allow_ffi::Bool
     strict_ffi::Bool
     strict_all::Bool
+    stdin_mode::Bool
     paths::Vector{String}
 end
 
@@ -81,6 +82,7 @@ function parse_cli_args(args::Vector{String})::Union{Ok{CheckOptions,String},Err
     allow_ffi = false
     strict_ffi = false
     strict_all = false
+    stdin_mode = false
     paths = String[]
 
     i = 1
@@ -105,6 +107,8 @@ function parse_cli_args(args::Vector{String})::Union{Ok{CheckOptions,String},Err
             strict_ffi = true
         elseif arg == "--strict-all"
             strict_all = true
+        elseif arg == "--stdin"
+            stdin_mode = true
         elseif startswith(arg, "-")
             return Err{CheckOptions,String}("Unknown flag: $arg")
         else
@@ -113,10 +117,10 @@ function parse_cli_args(args::Vector{String})::Union{Ok{CheckOptions,String},Err
         i += 1
     end
 
-    if isempty(paths)
-        return Err{CheckOptions,String}("Usage: jcheck [--format=text|json] [--allow-ffi] [--strict-ffi] [--strict-all] <path>...")
+    if !stdin_mode && isempty(paths)
+        return Err{CheckOptions,String}("Usage: jcheck [--format=text|json] [--allow-ffi] [--strict-ffi] [--strict-all] [--stdin] <path>...")
     end
-    return Ok{CheckOptions,String}(CheckOptions(format, allow_ffi, strict_ffi, strict_all, paths))
+    return Ok{CheckOptions,String}(CheckOptions(format, allow_ffi, strict_ffi, strict_all, stdin_mode, paths))
 end
 
 function _src_str(node::JS.SyntaxNode)::String
@@ -546,6 +550,38 @@ function format_text(report::CheckReport)::String
     return String(take!(io))
 end
 
+function _run_stdin_loop!(opts::CheckOptions)::Cint
+    # CLI shell boundary: open /dev/stdin as concrete IOStream to stay trim=safe
+    io = Base.open("/dev/stdin", "r")
+    try
+        _stdin_loop_typed!(io, opts)
+    finally
+        close(io)
+    end
+    return Cint(0)
+end
+
+function _stdin_loop_typed!(io::IOStream, opts::CheckOptions)
+    while !eof(io)
+        line = String(strip(readline(io)))
+        isempty(line) && continue
+        req_opts = CheckOptions("json", opts.allow_ffi, opts.strict_ffi, opts.strict_all, false, [line])
+        rep_res = check_path(req_opts)
+        if is_ok(rep_res)
+            println(Core.stdout, format_json(unwrap(rep_res)::CheckReport))
+        else
+            buf = IOBuffer()
+            write(buf, "{\"ok\":false,\"files_scanned\":0,\"diagnostics\":[{\"code\":\"io_error\",\"severity\":\"error\",\"file\":")
+            _json_escape!(buf, line)
+            write(buf, ",\"line\":0,\"message\":")
+            _json_escape!(buf, unwrap_err(rep_res))
+            write(buf, "}]}")
+            println(Core.stdout, String(take!(buf)))
+        end
+        flush(Core.stdout)
+    end
+end
+
 function (@main)(args::Vector{String})::Cint
     opts_res = parse_cli_args(args)
     if is_err(opts_res)
@@ -553,6 +589,9 @@ function (@main)(args::Vector{String})::Cint
         return Cint(1)
     end
     opts = unwrap(opts_res)::CheckOptions
+    if opts.stdin_mode
+        return _run_stdin_loop!(opts)
+    end
     rep_res = check_path(opts)
     if is_err(rep_res)
         println(Core.stderr, unwrap_err(rep_res))

@@ -12,8 +12,9 @@
 
 ## CLI Contract
 ```text
-jcheck [--format=text|json] [--allow-ffi] [--strict-ffi] [--strict-all] <path>...
+jcheck [--format=text|json] [--allow-ffi] [--strict-ffi] [--strict-all] [--stdin] <path>...
 ```
+- When `--stdin` is set, reads one path per line from `stdin` and emits one JSON report line per path (flushed immediately) until EOF, avoiding repeated cold runtime startup.
 - Exit code `0`: zero `:error` diagnostics.
 - Exit code `1`: one or more `:error` diagnostics (or CLI/IO error).
 - `--format=json`: emits one JSON object matching Blood's machine-readable diagnostic shape:
