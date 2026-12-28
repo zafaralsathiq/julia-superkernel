@@ -230,7 +230,14 @@ function _execute_in_module(session::SuperKernelSession, code::AbstractString, s
         redirect_stdout(out_pipe) do
             redirect_stderr(err_pipe) do
                 parsed = Meta.parseall(String(code))
-                value = Core.eval(session.target_module, parsed)
+                if Meta.isexpr(parsed, :toplevel)
+                    for stmt in parsed.args
+                        stmt isa LineNumberNode && continue
+                        value = Core.eval(session.target_module, stmt)
+                    end
+                else
+                    value = Core.eval(session.target_module, parsed)
+                end
                 flush(stdout)
                 flush(stderr)
             end
