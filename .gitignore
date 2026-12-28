@@ -6,3 +6,5 @@ apps/*/build/
 
 # Local editor / OS files
 .DS_Store
+config.bat
+node_modules
