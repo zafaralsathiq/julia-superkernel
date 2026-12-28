@@ -1,4 +1,4 @@
-name: StrictCore CI
+name: Julia Super-Kernel CI
 
 on:
   push:
@@ -12,9 +12,21 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: "1.12"
-      - name: StrictCore unit tests
-        run: julia --project=packages/StrictCore.jl -e 'using Pkg; Pkg.test()'
-      - name: Trim smoke test (juliac --trim=safe)
+      - name: Layer 0–3 package tests
+        run: |
+          julia --project=packages/StrictCore.jl -e 'using Pkg; Pkg.test()'
+          julia --project=packages/JPlotSink.jl -e 'using Pkg; Pkg.test()'
+          julia --project=packages/JTableView.jl -e 'using Pkg; Pkg.test()'
+          julia --project=packages/JInspect.jl -e 'using Pkg; Pkg.test()'
+          julia --project=packages/JWire.jl -e 'using Pkg; Pkg.test()'
+          julia --threads=auto,1 --project=packages/JuliaSuperKernel.jl -e 'using Pkg; Pkg.test(julia_args=`--threads=auto,1`)'
+      - name: Layer 2 app tests
+        run: |
+          julia --project=apps/jcheck -e 'using Pkg; Pkg.test()'
+          julia --project=apps/jgrep -e 'using Pkg; Pkg.test()'
+      - name: Trim builds and standalone jcheck/jgrep gates
         run: |
           julia -e 'using Pkg; Pkg.Apps.add("JuliaC")'
           bash scripts/check_strictcore_trim.sh
+          bash scripts/build_phase3_clis.sh
+          apps/jcheck/build/bin/jcheck --strict-all apps/jcheck/src apps/jgrep/src
