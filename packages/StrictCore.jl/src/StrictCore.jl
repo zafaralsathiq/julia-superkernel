@@ -1,6 +1,6 @@
 module StrictCore
 
-export Result, Ok, Err, is_ok, is_err, unwrap, unwrap_err, unwrap_or, map_ok, map_err, and_then
+export Result, Ok, Err, ValidationError, is_ok, is_err, unwrap, unwrap_err, unwrap_or, map_ok, map_err, and_then
 export @strict_struct, var"@try"
 export AbstractCapability, LiveFS, SimFS, LiveEnv, SimEnv, LiveClock, SimClock
 
@@ -15,6 +15,14 @@ end
 
 struct Err{T,E} <: Result{T,E}
     error::E
+end
+
+"""
+Concrete error returned when a `@strict_struct` refinement predicate fails.
+"""
+struct ValidationError
+    field::Symbol
+    message::String
 end
 
 Ok(value::T) where {T} = Ok{T,Any}(value)
@@ -78,10 +86,20 @@ function _is_forbidden_field_type(typ_expr, mod::Module)::Bool
     if typ_expr isa Symbol && isdefined(mod, typ_expr)
         val = getfield(mod, typ_expr)
         if val isa Type
-            return val === Any || isabstracttype(val)
+            return val === Any || isabstracttype(val) || !isconcretetype(val)
         end
     end
     return false
+end
+
+function _struct_name(header)
+    if header isa Symbol
+        return header
+    elseif header isa Expr && header.head === :<:
+        return header.args[1]
+    else
+        error("@strict_struct unsupported struct header: $(header)")
+    end
 end
 
 """
@@ -90,29 +108,88 @@ end
         y::String
     end
 
+    @strict_struct struct Port
+        number::Int64
+        host::String
+        @check number (1 <= number <= 65535)
+        @check host !isempty(host)
+    end
+
 Defines a struct while enforcing that every field has an explicit, concrete type
-annotation (no untyped fields, no `Any`, no known abstract types).
+annotation (no untyped fields, no `Any`, no abstract or `UnionAll` types).
+
+When one or more `@check <field> <predicate>` lines are present, `@strict_struct`
+emits an inner constructor that returns `Ok{T,ValidationError}` when all predicates
+pass and `Err{T,ValidationError}` on the first failing predicate instead of throwing.
 """
 macro strict_struct(ex)
     if !(ex isa Expr && ex.head === :struct)
         error("@strict_struct expects a struct definition")
     end
 
+    is_mut = ex.args[1]
+    header = ex.args[2]
     body = ex.args[3]
+    sname = _struct_name(header)
+
+    new_body = Any[]
+    field_decls = Expr[]
+    field_names = Symbol[]
+    refinements = Tuple{Symbol,Any}[]
+
     for item in body.args
-        item isa LineNumberNode && continue
+        if item isa LineNumberNode
+            push!(new_body, item)
+            continue
+        end
+
+        if item isa Expr && item.head === :macrocall && item.args[1] === Symbol("@check") && length(item.args) == 4
+            field_name = item.args[3]
+            pred = item.args[4]
+            if !(field_name isa Symbol)
+                error("@check expects a field name symbol as its first argument, got `$(field_name)`")
+            end
+            push!(refinements, (field_name, pred))
+            continue
+        end
+
         if item isa Symbol
             error("@strict_struct field `$(item)` must have an explicit concrete type annotation")
         elseif item isa Expr && item.head === :(::)
             field_name = item.args[1]
             field_type = item.args[2]
             if _is_forbidden_field_type(field_type, __module__)
-                error("@strict_struct field `$(field_name)` cannot have abstract or Any type `$(field_type)`")
+                error("@strict_struct field `$(field_name)` cannot have abstract, UnionAll, or Any type `$(field_type)`")
             end
+            push!(new_body, item)
+            push!(field_decls, item)
+            push!(field_names, field_name)
+        else
+            push!(new_body, item)
         end
     end
 
-    return esc(ex)
+    if !isempty(refinements)
+        checks = Expr[]
+        for (fname, pred) in refinements
+            msg = "Refinement failed for field `$(fname)`: $(pred)"
+            push!(checks, :(
+                $(pred) || return $(Err){$(sname),$(ValidationError)}($(ValidationError)($(QuoteNode(fname)), $(msg)))
+            ))
+        end
+        ctor = Expr(
+            :function,
+            Expr(:call, sname, field_decls...),
+            Expr(
+                :block,
+                checks...,
+                :(return $(Ok){$(sname),$(ValidationError)}(new($(field_names...)))),
+            ),
+        )
+        push!(new_body, ctor)
+    end
+
+    return esc(Expr(:struct, is_mut, header, Expr(:block, new_body...)))
 end
 
 """

@@ -7,6 +7,13 @@ using StrictCore
     ok::Bool
 end
 
+@strict_struct struct PortSpec
+    number::Int64
+    host::String
+    @check number (1 <= number <= 65535)
+    @check host !isempty(host)
+end
+
 @testset "StrictCore" begin
     @testset "Result ok/err" begin
         r_ok = Ok(42)
@@ -42,6 +49,36 @@ end
         end
         @test_throws LoadError @eval @strict_struct struct BadAbstract
             x::Integer
+        end
+        @test_throws LoadError @eval @strict_struct struct BadUnionAll
+            x::Vector
+        end
+    end
+
+    @testset "@strict_struct refinements" begin
+        @test isconcretetype(ValidationError)
+        @test isconcretetype(PortSpec)
+
+        ok_port = PortSpec(8080, "127.0.0.1")
+        @test is_ok(ok_port)
+        @test unwrap(ok_port).number == 8080
+        @test unwrap(ok_port).host == "127.0.0.1"
+
+        bad_port = PortSpec(0, "127.0.0.1")
+        @test is_err(bad_port)
+        err1 = unwrap_err(bad_port)
+        @test err1 isa ValidationError
+        @test err1.field == :number
+
+        bad_host = PortSpec(443, "")
+        @test is_err(bad_host)
+        err2 = unwrap_err(bad_host)
+        @test err2 isa ValidationError
+        @test err2.field == :host
+
+        @test_throws LoadError @eval @strict_struct struct BadRefinedAny
+            x::Any
+            @check x x !== nothing
         end
     end
 
