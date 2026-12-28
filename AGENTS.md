@@ -22,16 +22,17 @@ This repository builds a modular, Blood-inspired **Julia Super-Kernel** (Jupyter
 │   ├── StrictCore.jl/        # Layer 0: Result{T,E}, @strict_struct, capability traits (ZERO deps)
 │   ├── JWire.jl/             # Layer 1: Jupyter ZeroMQ + Positron comm framing
 │   ├── JInspect.jl/          # Layer 1: Main variable summaries (positron.variables)
-│   ├── JTableView.jl/        # Layer 1: Lazy Tables.jl paging/sort/filter (positron.data_explorer)
-│   ├── JPlotSink.jl/         # Layer 1: MIME plot & @profview capture
-│   ├── JLiveLSP.jl/          # Layer 1: Live Main/column completions + keystroke AST diagnostics
-│   ├── JDap.jl/              # Layer 1: In-session DebugAdapter.jl bridge
-│   └── JuliaSuperKernel.jl/  # Layer 3: Thin host coordinator (~100-300 LOC glue)
+│   ├── JTableView.jl/        # Layer 1: Lazy Tables.jl paging/sort/filter (positron.dataExplorer)
+│   ├── JPlotSink.jl/         # Layer 1: MIME plot capture (positron.plot)
+│   ├── JLiveLSP.jl/          # Layer 1 (planned, Phase 4): Live Main/column completions + keystroke AST diagnostics
+│   ├── JDap.jl/              # Layer 1 (planned, Phase 4): In-session DebugAdapter.jl bridge
+│   └── JuliaSuperKernel.jl/  # Layer 3: Thin host coordinator glue
 ├── apps/
-│   ├── jcheck/               # Layer 2: Standalone AST purity & Manifest FFI checker CLI
-│   └── jgrep/                # Layer 2: Standalone Julia AST-aware code search CLI
+│   ├── jcheck/               # Layer 2: Standalone AST purity, layer, & FFI checker CLI
+│   ├── jgrep/                # Layer 2: Standalone Julia AST-aware code search CLI
+│   └── trim_smoke/           # Layer 2: StrictCore juliac --trim=safe smoke binary
 ├── fixtures/
-│   └── positron/             # Recorded golden JSON frames for comm contract tests
+│   └── positron/             # Recorded golden JSON frames for positron.variables contract tests
 └── scripts/                  # Build, trim, and CI verification scripts
 
 ```
@@ -39,8 +40,8 @@ This repository builds a modular, Blood-inspired **Julia Super-Kernel** (Jupyter
 ### Strict Dependency Rule (CI-Enforced)
 
 1. **Layer 0 (`StrictCore.jl`)** has **zero** external package dependencies.
-2. **Layer 1 bricks** (`JWire`, `JInspect`, `JTableView`, `JPlotSink`, `JLiveLSP`, `JDap`) may depend on `StrictCore.jl` and minimal leaf libraries (`Tables.jl`, `JuliaSyntax.jl`, `ZMQ.jl`, `JSON3.jl`, `DebugAdapter.jl`), **never on each other**.
-3. **Layer 2 apps** (`jcheck`, `jgrep`) may depend on `StrictCore.jl` and `JuliaSyntax.jl` only. They must compile cleanly with `juliac --trim=safe`.
+2. **Layer 1 bricks** (`JWire`, `JInspect`, `JTableView`, `JPlotSink`, `JLiveLSP`, `JDap`) may depend on `StrictCore.jl`, Julia stdlibs (`Base64`, `Dates`, `SHA`, `UUIDs`), and minimal leaf libraries (`Tables.jl`, `JuliaSyntax.jl`, `ZMQ.jl`, `JSON3.jl`, `DebugAdapter.jl`), **never on each other**.
+3. **Layer 2 apps** (`jcheck`, `jgrep`, `trim_smoke`) may depend only on `StrictCore.jl` (and `Base.JuliaSyntax` built into Julia 1.12+, or `JuliaSyntax.jl`). They must compile cleanly with `juliac --trim=safe`.
 4. **Layer 3 (`JuliaSuperKernel.jl`)** is the **only** package allowed to import multiple Layer 1 bricks.
 
 ---
@@ -49,7 +50,7 @@ This repository builds a modular, Blood-inspired **Julia Super-Kernel** (Jupyter
 
 ### Blood-Style Safety Boundaries
 
-* **Concrete structs only:** All protocol, state, and domain structs must use `@strict_struct` (zero `Any` or abstract field types). This guarantees both `JET.jl` type stability and `juliac --trim=safe` compatibility.
+* **Concrete structs only:** Protocol, DTO, and diagnostic structs use `@strict_struct` (zero `Any` or abstract field types), keeping `StrictCore.jl` and `apps/*` compatible with `JET.jl` and `juliac --trim=safe`. Runtime/callback/bootstrap containers (`StrictCore` definitions, `CommContext`/`CommHandler`/`KernelCallbacks`, `InspectorState`, `PlotSink`, `TableViewState`, `SuperKernelSession`) are plain structs where `Function` callbacks, `Module`, `Vector{AbstractVector}`, or inner constructors are required; `jcheck` warns on bare structs outside `@strict_module` and errors on them inside `@strict_module` / `--strict-all`.
 * **Typed errors (`Result{T, E}`):** Internal logic must return `Result{T, E}`—never throw exceptions for control flow and never write silent `catch` blocks.
 * **Single exception adapter:** External throwing libraries (`ZMQ.jl`, `JSON3.jl`, `DebugAdapter.jl`) must be wrapped in **one** thin `try/catch` adapter at the outermost transport boundary that converts exceptions into typed `Result` errors.
 * **Explicit capabilities:** Functions inside `@strict_module` must not call hidden `open`, `run`, `eval`, `include`, `ENV`, `now`, `ccall`, or `unsafe_*`. Pass explicit capability structs (with `Live` OS and `Sim` in-memory implementations) so every brick tests offline in milliseconds.
@@ -96,12 +97,12 @@ Do not build features from later phases until the current phase's exit gate pass
 
 | Phase | Scope | Hard Exit Gate |
 | --- | --- | --- |
-| **0. Setup** | Workspace scaffold, recorded `positron.variables` & `data_explorer` JSON fixtures, `juliac --trim=safe` hello-world | Fixtures captured; trimmed `@main` binary runs |
+| **0. Setup** | Workspace scaffold, recorded `positron.variables` JSON fixtures, `juliac --trim=safe` hello-world | Fixtures captured; trimmed `@main` binary runs |
 | **1. Vertical Slice** | `StrictCore.jl`, `JWire.jl`, `JInspect.jl`, thin `JuliaSuperKernel.jl` | Positron Console executes Julia and updates Variables pane |
 | **2. Tables & Plots** | `JTableView.jl`, `JPlotSink.jl` | 100k-row `Tables.jl` paging/sort/filter under 50 ms; MIME plots render |
 | **3. Native CLIs** | `jcheck`, `jgrep` (skip `jfd`/`jjq` until post-v1.0) | Both run standalone under 100 ms and pass on Phase 1–2 bricks |
-| **4. Live LSP & DAP** | `JLiveLSP.jl`, `JDap.jl` | Live completions + keystroke `jcheck` + save-time `JETLS.jl` + live breakpoints |
-| **5. Upstream PR** | Crash-recovery tests, cross-platform CI, `positron-julia` opt-in backend PR | CI green on Linux/Windows; clean opt-in toggle in `positron-julia` |
+| **4. Live LSP & DAP** | `JLiveLSP.jl`, `JDap.jl` *(planned)* | Live completions + keystroke `jcheck` + save-time `JETLS.jl` + live breakpoints |
+| **5. Upstream PR** | Crash-recovery tests, cross-platform CI, `positron-julia` opt-in backend PR *(planned)* | CI green on Linux/Windows; clean opt-in toggle in `positron-julia` |
 
 ---
 
@@ -111,7 +112,7 @@ Every change must pass all applicable checks before you finish:
 
 1. **Brick unit tests:** `julia --project=packages/<Pkg>.jl -e 'using Pkg; Pkg.test()'`
 2. **Contract tests (when touching comms/tables/inspect):** Verify golden JSON fixtures in `fixtures/positron/` match exact output schemas. Never silently overwrite a golden fixture without documenting the upstream Positron protocol change.
-3. **Static & dependency gate (once `jcheck` exists):** Run `jcheck` across modified packages to verify zero brick-to-brick imports and zero forbidden calls inside `@strict_module`.
+3. **Static & dependency gate (`jcheck`):** Run `apps/jcheck/build/bin/jcheck packages apps` (optionally `--strict-ffi` for pure-Julia targets) to verify zero brick-to-brick imports, zero `::Result` returns, zero silent catches, and zero forbidden calls inside `@strict_module`.
 4. **Trim smoke test (when touching `StrictCore.jl` or `apps/*`):** Verify `juliac --trim=safe` succeeds with zero dynamic-dispatch or `Any` trim errors.
 
 ---
@@ -139,7 +140,7 @@ Every PR follows a **two-commit docs-first gate** grounded in `docs/raw/blood/` 
 | `@try expr` (`macro var"try"`, 0-alloc `Ok`/`Err` propagation) | `try ... catch` inside core logic |
 | Concrete `Union{Ok{T,E},Err{T,E}}` return type | untyped `::Result` or exceptions for control flow |
 | `@strict_struct` + `@check field pred` (returns `Err(ValidationError)`) | untyped `struct`, `::Any`, or `UnionAll` (`Vector`) fields |
-| Single outer adapter (`try_wire`, `try_inspect`) returning typed `Err` | silent `catch` blocks or empty fallbacks |
+| Single outer adapter (`try_wire`, `try_inspect`, `try_plot`, `_try_table`) returning typed `Union{Ok{T,E},Err{T,E}}` | silent `catch` blocks or empty fallbacks |
 | `now_ms(cap::ClockCap)` / `wire_recv!(cap::WireCap)` | hidden `time()`, `Dates.now()`, or socket globals |
 | `spawn_interactive` (`:interactive`) / `spawn_compute` (`:default`) | running heartbeats or `JInspect` on `:default` |
 | `IOBuffer(; maxsize=...)` + `IOContext(:limit=>true, :compact=>true)` | unbounded `sprint(show, val)` on arbitrary objects |
@@ -148,7 +149,7 @@ Every PR follows a **two-commit docs-first gate** grounded in `docs/raw/blood/` 
 ### Verified Tooling & Naming Conventions
 
 - **Keep `StrictCore.jl` zero-dep:** Run `JET.jl` from a throwaway temp environment (`scripts/check_strictcore_jet.jl`), never add `JET` to `StrictCore.jl/Project.toml`.
-- **Trim verification:** Run `bash scripts/check_strictcore_trim.sh` (`juliac --output-exe trim_smoke --trim=safe --experimental --bundle`).
+- **Trim verification:** Run `bash scripts/check_strictcore_trim.sh` (`juliac --output-exe trim_smoke --trim=safe --experimental --bundle <build_dir> <app_dir>`).
 - **Positron naming:** Toggle setting is `positron.julia.backend` (`"default" | "superkernel"`); Data Explorer comm target is `positron.dataExplorer` (camelCase).
 - **Live fixtures:** `fixtures/positron/*.json` are recorded verbatim from live Positron sessions — never synthesize fake fixtures.
 - **Test command for `JuliaSuperKernel.jl`:** `julia --threads=auto,1 --project=packages/JuliaSuperKernel.jl -e 'using Pkg; Pkg.test(julia_args=`--threads=auto,1`)'`.

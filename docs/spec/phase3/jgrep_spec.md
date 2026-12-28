@@ -5,7 +5,7 @@
 - `specs/STYLE_BLOOD_JULIA.md` (concrete `@strict_struct`, `Union{Ok{T,E},Err{T,E}}`, zero silent `catch`)
 
 ## Dependencies
-- `StrictCore.jl` (local dev) + `Base.JuliaSyntax` (Julia 1.12 Base).
+- `StrictCore.jl` (local dev) + `Base.JuliaSyntax` (built into Julia 1.12; not an external `Project.toml` dep).
 - Zero `JSON3`, zero `Pkg`, zero brick imports.
 
 ## CLI Contract
@@ -22,7 +22,7 @@ jgrep [--kind=<ast_kind>] [--format=text|json] <pattern> <path>...
 - `--format=text` (default): `<file>:<line>:<kind>:<text>`.
 - `--format=json`: `{"matches":[{"file":"...","line":L,"kind":"...","text":"..."}],"files_scanned":N}`.
 - Skips comments and non-matching AST nodes (eliminating regex false positives inside comments or unrelated strings).
-- Exit code `0`: one or more matches found (or `0` when scanning succeeds? Standard grep convention: `0` if match found, `1` if no matches, `2` on usage/IO error).
+- Exit code `0`: one or more matches found; `1`: no matches found; `2`: usage or IO error.
 
 ## Hard Exit Gate
 - `juliac --output-exe jgrep --trim=safe --experimental --bundle` succeeds cleanly.

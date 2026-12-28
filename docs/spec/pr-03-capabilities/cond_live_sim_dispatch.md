@@ -9,6 +9,6 @@ Julia selects the concrete method implementation at compile time when capability
 ## Contract
 - `now_ms(cap::LiveClock)::Int64` reads the OS wall clock via `round(Int64, time() * 1000)`.
 - `now_ms(cap::SimClock)::Int64` returns `cap.timestamp_ms` with zero OS calls; `advance!(cap::SimClock, delta_ms::Int64)::Int64` increments it deterministically.
-- `wire_send!(cap::SimWire, payload::String)::Result{Nothing,String}` appends `payload` to `cap.sent` and returns `Ok{Nothing,String}(nothing)` with zero socket calls.
-- `wire_recv!(cap::SimWire)::Result{String,Symbol}` pops the first message from `cap.inbox` returning `Ok{String,Symbol}(msg)`, or `Err{String,Symbol}(:empty)` when empty.
+- `wire_send!(cap::SimWire, payload::String)::Union{Ok{Nothing,String},Err{Nothing,String}}` appends `payload` to `cap.sent` and returns `Ok{Nothing,String}(nothing)` with zero socket calls.
+- `wire_recv!(cap::SimWire)::Union{Ok{String,Symbol},Err{String,Symbol}}` pops the first message from `cap.inbox` returning `Ok{String,Symbol}(msg)`, or `Err{String,Symbol}(:empty)` when empty.
 - Existing `LiveFS`, `SimFS`, `LiveEnv`, `SimEnv` remain unchanged.

@@ -7,4 +7,4 @@
 `struct` declares an immutable composite type with named fields; `mutable struct` declares a mutable one. Fields without type annotations default to `Any` (line 217).
 
 ## Usage in `@strict_struct`
-`@strict_struct` accepts only `struct` / `mutable struct` expressions (`ex.head === :struct`). Every field must carry an explicit concrete type annotation. Fields may optionally include a refinement predicate in a `where` check expression or inline `check` block passed to `@strict_struct` (for example `@strict_struct struct Port number::Int64; (1 <= number <= 65535) end` or predicate expressions via `field::T where pred` / `check` lines).
+`@strict_struct` accepts only `struct` / `mutable struct` expressions (`ex.head === :struct`). Every field must carry an explicit concrete type annotation. Fields may optionally include refinement predicates using `@check <field> <predicate>` lines inside the struct body (for example `@strict_struct struct Port number::Int64; @check number (1 <= number <= 65535) end`).

@@ -16,7 +16,7 @@ Authoritative mapping from Anomaly's **Blood** (`anomalyco/blood`, snapshot `5ce
 | `fails { E }` + `?` propagation (`guide/effects.md` L26–L49) | Concrete `Union{Ok{T,E},Err{T,E}}` + `@try` macro; single outer `try/catch` at FFI/ZMQ edge | `StrictCore.jl` + PR tests |
 | `SilentCatch` / `EmptyCatchSwallow` (`guide/effects.md` L47) | Never write silent `catch` blocks or drop errors with `()`; convert exceptions to typed `Err` at the single outer adapter | `jcheck` + PR #6–#11 |
 | Refinement types (`type Month = u8 where ...`) | `@strict_struct` (zero `Any`/abstract/`UnionAll` fields) + `@check <field> <pred>` returning `Ok{T,ValidationError}` / `Err{T,ValidationError}` | `StrictCore.jl` + `JET.jl` |
-| `blood --json check` & `blood lint --json` | `jcheck --format=json` (sub-second `JuliaSyntax.jl` AST + `Manifest.toml` FFI gate) | `apps/jcheck` |
+| `blood --json check` & `blood lint --json` | `jcheck --format=json` (sub-second `Base.JuliaSyntax` AST + `Manifest.toml` FFI gate) | `apps/jcheck` |
 | `skills/blood/SKILL.md` ("Write this / Not" table) | Short "Write this / Not" table in `AGENTS.md` | `AGENTS.md` |
 | `Tasks.Deterministic` / `scope` / `race` | Structured task wrappers + `:interactive` vs `:default` threadpool isolation | `JuliaSuperKernel.jl` |
 | *Do not port:* Zero-GC lexical borrow checker (`view`, `move`) | Do not fight Julia's GC; enforce immutability, concrete types, and zero allocations on hot paths | `JET.@report_opt` |
