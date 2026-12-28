@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","method":"update","params":{"assigned":[{"access_key":"x","display_name":"x","display_value":"42","display_type":"Int64","type_info":"Int64","size":8,"kind":"number","length":1,"has_children":false,"has_viewer":false,"is_truncated":false,"updated_time":1798445138099}],"unevaluated":[],"removed":[],"version":2}}

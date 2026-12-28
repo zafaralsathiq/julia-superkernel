@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","method":"update","params":{"assigned":[{"access_key":"df","display_name":"df","display_value":"[5 rows x 2 columns] DataFrame","display_type":"DataFrame [5 x 2]","type_info":"DataFrame","size":749,"kind":"table","length":5,"has_children":true,"has_viewer":true,"is_truncated":false,"updated_time":1798445179670}],"unevaluated":[],"removed":[],"version":3}}
