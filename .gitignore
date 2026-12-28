@@ -1,0 +1,8 @@
+# JuliaC / build outputs
+apps/*/build/
+*.so
+*.dylib
+*.dll
+
+# Local editor / OS files
+.DS_Store

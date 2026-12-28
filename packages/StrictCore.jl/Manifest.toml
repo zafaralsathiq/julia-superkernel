@@ -1,0 +1,10 @@
+# This file is machine-generated - editing it directly is not advised
+
+julia_version = "1.12.7"
+manifest_format = "2.0"
+project_hash = "945e51cf47ee12ce1eef2ca989263af8bce792d0"
+
+[[deps.StrictCore]]
+path = "."
+uuid = "8dec87b5-f992-4bcf-a31b-618e79df176b"
+version = "0.1.0"

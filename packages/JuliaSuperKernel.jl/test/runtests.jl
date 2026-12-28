@@ -1,0 +1,71 @@
+using JWire
+using StrictCore
+using Test
+using JuliaSuperKernel
+
+@testset "JuliaSuperKernel" begin
+    @testset "CLI argument parsing" begin
+        res = parse_cli_args([
+            "--connection-file", "/tmp/kernel-1.json",
+            "--lsp-port", "4321",
+            "--dap-port", "4322",
+            "--project", "/tmp/proj",
+        ])
+        @test is_ok(res)
+        cfg = unwrap(res)
+        @test cfg.connection_file == "/tmp/kernel-1.json"
+        @test cfg.lsp_port == 4321
+        @test cfg.dap_port == 4322
+        @test cfg.project_path == "/tmp/proj"
+
+        @test is_err(parse_cli_args(String[]))
+    end
+
+    @testset "completeness check" begin
+        @test check_code_complete("x = 42") == "complete"
+        @test check_code_complete("x = 1\ny = 2") == "complete"
+        @test check_code_complete("function f(x)\n  x + 1") == "incomplete"
+    end
+
+    @testset "end-to-end console execute + positron.variables comm" begin
+        mod = Module(:SuperKernelTestMod)
+        session = SuperKernelSession(mod)
+        cbs = make_callbacks(session)
+        published = WireMessage[]
+        replies = WireMessage[]
+        comm_targets = Dict{String,String}()
+        ecount = Ref(0)
+
+        open_msg = WireMessage(
+            Vector{UInt8}[],
+            """{"msg_id":"open-1","msg_type":"comm_open","session":"s1"}""",
+            "{}",
+            "{}",
+            """{"comm_id":"vars-1","target_name":"positron.variables","data":{}}""",
+        )
+        r_open = dispatch_shell_message!(open_msg, "s1", ecount, comm_targets, cbs, m -> push!(replies, m), m -> push!(published, m))
+        @test is_ok(r_open)
+
+        exec_msg = WireMessage(
+            [Vector{UInt8}(codeunits("id-1"))],
+            """{"msg_id":"exec-1","msg_type":"execute_request","session":"s1"}""",
+            "{}",
+            "{}",
+            """{"code":"x = 42","silent":false}""",
+        )
+        r_exec = dispatch_shell_message!(exec_msg, "s1", ecount, comm_targets, cbs, m -> push!(replies, m), m -> push!(published, m))
+        @test is_ok(r_exec)
+        @test Core.eval(mod, :x) == 42
+
+        list_msg = WireMessage(
+            Vector{UInt8}[],
+            """{"msg_id":"req-list","msg_type":"comm_msg","session":"s1"}""",
+            "{}",
+            "{}",
+            """{"comm_id":"vars-1","data":{"jsonrpc":"2.0","id":"1","method":"list","params":{}}}""",
+        )
+        r_list = dispatch_shell_message!(list_msg, "s1", ecount, comm_targets, cbs, m -> push!(replies, m), m -> push!(published, m))
+        @test is_ok(r_list)
+        @test any(m -> occursin("\"display_name\":\"x\"", m.content_json) && occursin("\"display_value\":\"42\"", m.content_json), published)
+    end
+end

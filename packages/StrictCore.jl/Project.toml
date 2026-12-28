@@ -1,0 +1,10 @@
+name = "StrictCore"
+uuid = "8dec87b5-f992-4bcf-a31b-618e79df176b"
+version = "0.1.0"
+authors = ["Zafar Sathiq. S <fairsciencenow@gmail.com>"]
+
+[extras]
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Test"]
