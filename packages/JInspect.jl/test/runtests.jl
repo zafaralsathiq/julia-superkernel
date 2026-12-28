@@ -91,4 +91,36 @@ using JInspect
         @test huge_spec.is_truncated == true
         @test length(huge_spec.display_value) <= 120
     end
+
+    @testset "Main exclusions and lazy drill-down" begin
+        filter_mod = Module(:FilterFixture)
+        Core.eval(filter_mod, :(module SubMod end))
+        Core.eval(filter_mod, :(struct Box; alpha::Int64; beta::String; end))
+        Core.eval(filter_mod, :(user_dict = Dict("k1" => [10, 20], "k2" => 30)))
+        Core.eval(filter_mod, :(user_vec = [[1, 2], [3, 4]]))
+        Core.eval(filter_mod, :(user_box = Box(7, "hi")))
+        Core.eval(filter_mod, :(_priv = 1))
+
+        names_out = [v.display_name for v in collect_variables(filter_mod)]
+        @test "user_dict" in names_out
+        @test "user_vec" in names_out
+        @test "user_box" in names_out
+        @test !("SubMod" in names_out)
+        @test !("_priv" in names_out)
+        @test !("eval" in names_out)
+        @test !("include" in names_out)
+
+        # Lazy drill-down into Dict, Vector (bracketed & bare index), and struct
+        r_dict = inspect_path(["user_dict"], filter_mod)
+        @test r_dict isa Ok{InspectedSnapshot,InspectError}
+        @test unwrap(r_dict).length == 2
+
+        r_nested = inspect_path(["user_vec", "[2]"], filter_mod)
+        @test is_ok(r_nested)
+        @test [c.display_value for c in unwrap(r_nested).children] == ["3", "4"]
+
+        r_box = inspect_path(["user_box"], filter_mod)
+        @test is_ok(r_box)
+        @test [c.display_name for c in unwrap(r_box).children] == ["alpha", "beta"]
+    end
 end

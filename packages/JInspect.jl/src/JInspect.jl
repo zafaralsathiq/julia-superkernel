@@ -179,12 +179,12 @@ function collect_variables(mod::Module = Main; updated_time::Int64 = Int64(0))::
     vars = VariableSpec[]
     for name in sort!(collect(names(mod; all = true, imported = false)))
         _should_skip(mod, name) && continue
-        try
+        res = try_inspect(:binding_error) do
             val = getfield(mod, name)
-            push!(vars, summarize_value(String(name), val, updated_time))
-        catch
-            # Skip bindings that fail to inspect so the Variables pane never breaks
-            continue
+            summarize_value(String(name), val, updated_time)
+        end
+        if is_ok(res)
+            push!(vars, unwrap(res)::VariableSpec)
         end
     end
     return vars
@@ -242,7 +242,8 @@ function _resolve_path(path::Vector{String}, mod::Module)::Result
             hasproperty(current, sym) || return Err(InspectError(:not_found, "Field '$step' not found"))
             current = getproperty(current, sym)
         elseif current isa Union{AbstractArray,Tuple}
-            idx = tryparse(Int, step)
+            cleaned = (startswith(step, "[") && endswith(step, "]")) ? step[2:(end - 1)] : step
+            idx = tryparse(Int, cleaned)
             (idx === nothing || idx < 1 || idx > length(current)) &&
                 return Err(InspectError(:not_found, "Index '$step' out of bounds"))
             current = current[idx]
@@ -262,9 +263,11 @@ function inspect_path(
     path::Vector{String},
     mod::Module = Main;
     updated_time::Int64 = Int64(0),
-)::Result
+)::Union{Ok{InspectedSnapshot,InspectError},Err{InspectedSnapshot,InspectError}}
     val_res = _resolve_path(path, mod)
-    is_err(val_res) && return val_res
+    if is_err(val_res)
+        return Err{InspectedSnapshot,InspectError}(unwrap_err(val_res)::InspectError)
+    end
     val = unwrap(val_res)
     children = VariableSpec[]
 
@@ -288,7 +291,7 @@ function inspect_path(
         end
     end
 
-    return Ok(InspectedSnapshot(children, Int64(length(children))))
+    return Ok{InspectedSnapshot,InspectError}(InspectedSnapshot(children, Int64(length(children))))
 end
 
 function to_wire_dict(v::VariableSpec)::Dict{String,Any}
