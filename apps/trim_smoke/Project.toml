@@ -1,3 +1,6 @@
 name = "trim_smoke"
 uuid = "a7c2e1b4-5d3f-4e8a-9b1c-2f4d6e8a0c1b"
 version = "0.1.0"
+
+[deps]
+StrictCore = "8dec87b5-f992-4bcf-a31b-618e79df176b"

@@ -1,0 +1,20 @@
+name: StrictCore CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.12"
+      - name: StrictCore unit tests
+        run: julia --project=packages/StrictCore.jl -e 'using Pkg; Pkg.test()'
+      - name: Trim smoke test (juliac --trim=safe)
+        run: |
+          julia -e 'using Pkg; Pkg.Apps.add("JuliaC")'
+          bash scripts/check_strictcore_trim.sh
