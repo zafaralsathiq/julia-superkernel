@@ -123,6 +123,32 @@ Every change must pass all applicable checks before you finish:
 * **No magic shortcuts:** If a temporary limit is necessary, mark it explicitly with a `# shortcut: <limit and reason>` comment.
 * **Concrete failure cases:** When reporting bugs or writing tests, always tie every issue or test to a specific input/event and expected vs. actual result.
 
-```
+---
 
-```
+## 8. Docs-First PR Workflow & Blood-Style Coding Rules
+
+Every PR follows a **two-commit docs-first gate** grounded in `docs/raw/blood/` and `specs/STYLE_BLOOD_JULIA.md`:
+
+1. **Commit 1 (`docs/raw/` + `docs/spec/`):** Capture upstream sources with `~/.cargo/bin/firecrawl-local scrape --browser never "<URL>" | jq -r '.data.markdown // .markdown // empty'` (no Docker required) and write one spec file per keyword, function, and condition citing exact line numbers. Reuse existing `docs/raw/` captures when applicable.
+2. **Commit 2 (`src/` + `test/`):** Implement only after Commit 1 lands. Never touch `src/` before its `docs/spec/` exists.
+
+### Write this / Not (Julia)
+
+| Write | Not |
+| --- | --- |
+| `@try expr` (`macro var"try"`, 0-alloc `Ok`/`Err` propagation) | `try ... catch` inside core logic |
+| Concrete `Union{Ok{T,E},Err{T,E}}` return type | untyped `::Result` or exceptions for control flow |
+| `@strict_struct` + `@check field pred` (returns `Err(ValidationError)`) | untyped `struct`, `::Any`, or `UnionAll` (`Vector`) fields |
+| Single outer adapter (`try_wire`, `try_inspect`) returning typed `Err` | silent `catch` blocks or empty fallbacks |
+| `now_ms(cap::ClockCap)` / `wire_recv!(cap::WireCap)` | hidden `time()`, `Dates.now()`, or socket globals |
+| `spawn_interactive` (`:interactive`) / `spawn_compute` (`:default`) | running heartbeats or `JInspect` on `:default` |
+| `IOBuffer(; maxsize=...)` + `IOContext(:limit=>true, :compact=>true)` | unbounded `sprint(show, val)` on arbitrary objects |
+| `e isa Meta.ParseError` (explicit typed catch) | bare `catch` swallowing unexpected bugs |
+
+### Verified Tooling & Naming Conventions
+
+- **Keep `StrictCore.jl` zero-dep:** Run `JET.jl` from a throwaway temp environment (`scripts/check_strictcore_jet.jl`), never add `JET` to `StrictCore.jl/Project.toml`.
+- **Trim verification:** Run `bash scripts/check_strictcore_trim.sh` (`juliac --output-exe trim_smoke --trim=safe --experimental --bundle`).
+- **Positron naming:** Toggle setting is `positron.julia.backend` (`"default" | "superkernel"`); Data Explorer comm target is `positron.dataExplorer` (camelCase).
+- **Live fixtures:** `fixtures/positron/*.json` are recorded verbatim from live Positron sessions — never synthesize fake fixtures.
+- **Test command for `JuliaSuperKernel.jl`:** `julia --threads=auto,1 --project=packages/JuliaSuperKernel.jl -e 'using Pkg; Pkg.test(julia_args=`--threads=auto,1`)'`.
