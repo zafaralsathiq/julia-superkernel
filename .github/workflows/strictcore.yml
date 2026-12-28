@@ -19,6 +19,7 @@ jobs:
           julia --project=packages/JTableView.jl -e 'using Pkg; Pkg.test()'
           julia --project=packages/JInspect.jl -e 'using Pkg; Pkg.test()'
           julia --project=packages/JWire.jl -e 'using Pkg; Pkg.test()'
+          julia --project=packages/JLiveLSP.jl -e 'using Pkg; Pkg.test()'
           julia --threads=auto,1 --project=packages/JuliaSuperKernel.jl -e 'using Pkg; Pkg.test(julia_args=`--threads=auto,1`)'
       - name: Layer 2 app tests
         run: |
