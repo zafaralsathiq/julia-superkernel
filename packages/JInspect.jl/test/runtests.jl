@@ -67,4 +67,28 @@ using JInspect
         @test is_err(empty_res)
         @test unwrap_err(empty_res).code == :empty_path
     end
+
+    @testset "hostile Base.show and bounded preview" begin
+        struct HostileShow
+            payload::Int64
+        end
+        Base.show(::IO, ::HostileShow) = error("boom")
+
+        # Warm up once before timing
+        spec_warm = summarize_value("bad", HostileShow(1), Int64(1))
+        @test occursin("unprintable", spec_warm.display_value)
+        @test occursin("boom", spec_warm.display_value)
+
+        t0 = time_ns()
+        spec = summarize_value("bad", HostileShow(2), Int64(2))
+        elapsed_ms = (time_ns() - t0) / 1e6
+        @test elapsed_ms < 5.0
+        @test occursin("HostileShow", spec.display_value)
+
+        # Very large string is bounded & truncated cleanly
+        huge = repeat("a", 10_000)
+        huge_spec = summarize_value("huge", huge, Int64(3))
+        @test huge_spec.is_truncated == true
+        @test length(huge_spec.display_value) <= 120
+    end
 end

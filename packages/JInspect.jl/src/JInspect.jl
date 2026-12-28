@@ -7,6 +7,7 @@ export InspectorState, summarize_value, collect_variables, refresh!, update!, in
 export to_wire_dict
 
 const MAX_DISPLAY_CHARS = 120
+const MAX_PREVIEW_BYTES = 512
 const MAX_CHILDREN = 100
 const SKIP_NAMES = Set{Symbol}([:Base, :Core, :Main, :ans, :err, :eval, :include])
 
@@ -60,33 +61,51 @@ function _truncate(s::String, limit::Int = MAX_DISPLAY_CHARS)::Tuple{String,Bool
     return (first(s, limit - 3) * "...", true)
 end
 
-function _safe_repr(val)::String
+"""
+Single outer exception adapter for calling user-defined `Base.show`, `summarysize`,
+and `length` on arbitrary objects in `Main`. Converts thrown exceptions into typed
+`Err(InspectError(code, msg))` values instead of silent `catch` blocks.
+"""
+function try_inspect(f, code::Symbol = :inspect_error)::Result
     try
-        s = sprint(show, val; context = :compact => true)
-        return replace(s, r"\s+" => " ")
-    catch
-        return "<unprintable $(typeof(val))>"
+        return Ok(f())
+    catch e
+        return Err(InspectError(code, sprint(showerror, e)))
     end
+end
+
+function _safe_repr(val)::String
+    res = try_inspect(:show_error) do
+        io = IOBuffer(; maxsize = MAX_PREVIEW_BYTES)
+        ctx = IOContext(io, :limit => true, :compact => true, :displaysize => (1, MAX_DISPLAY_CHARS))
+        show(ctx, val)
+        replace(String(take!(io)), r"\s+" => " ")
+    end
+    if is_ok(res)
+        return unwrap(res)::String
+    end
+    err_msg = unwrap_err(res).message
+    short_err, _ = _truncate(replace(err_msg, r"\s+" => " "), 60)
+    return "<unprintable $(typeof(val)): $(short_err)>"
 end
 
 function _safe_size(val)::Int64
-    try
-        return Int64(Base.summarysize(val))
-    catch
-        return Int64(0)
+    res = try_inspect(:size_error) do
+        Int64(Base.summarysize(val))
     end
+    return is_ok(res) ? unwrap(res)::Int64 : Int64(0)
 end
 
 function _safe_length(val)::Int64
-    try
+    res = try_inspect(:length_error) do
         if val isa AbstractString
             return Int64(length(val))
         elseif val isa Union{AbstractArray,Tuple,AbstractDict,AbstractSet,NamedTuple}
             return Int64(length(val))
         end
-    catch
+        return Int64(0)
     end
-    return Int64(0)
+    return is_ok(res) ? unwrap(res)::Int64 : Int64(0)
 end
 
 function _classify_kind(val)::String
