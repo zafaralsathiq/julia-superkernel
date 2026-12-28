@@ -7,7 +7,8 @@ using StrictCore
 using UUIDs
 using ZMQ
 
-export WireError, ConnectionInfo, WireMessage, CommContext, KernelCallbacks
+export WireError, ConnectionInfo, WireMessage, CommContext, CommHandler, CommRegistry, KernelCallbacks
+export register_comm_target!, route_comm_open!, route_comm_msg!, route_comm_close!, comm_info_dict
 export try_wire, parse_connection_json, parse_connection_file
 export sign_frames, verify_signature, encode_wire_frames, decode_wire_frames
 export make_header, jsonrpc_result, jsonrpc_error, jsonrpc_notification, parse_jsonrpc_frame
@@ -245,6 +246,93 @@ function send_comm_error!(ctx::CommContext, id, code::Int, message::AbstractStri
     return send_comm_msg!(ctx, jsonrpc_error(id, code, message))
 end
 
+struct CommHandler
+    on_open::Function
+    on_msg::Function
+    on_close::Function
+end
+
+mutable struct CommRegistry
+    handlers::Dict{String,CommHandler}
+    open_comms::Dict{String,String}
+
+    CommRegistry() = new(Dict{String,CommHandler}(), Dict{String,String}())
+end
+
+function register_comm_target!(registry::CommRegistry, target_name::AbstractString, handler::CommHandler)
+    registry.handlers[String(target_name)] = handler
+    return registry
+end
+
+function _emit_comm_close(publish_fn::Function, session::String, parent_header_json::String, comm_id::String)
+    header = make_header("comm_close", session)
+    content = JSON3.write(Dict("comm_id" => comm_id, "data" => Dict()))
+    publish_fn(WireMessage([Vector{UInt8}(codeunits("comm_close"))], header, parent_header_json, "{}", content))
+end
+
+function route_comm_open!(
+    registry::CommRegistry,
+    target_name::AbstractString,
+    comm_id::AbstractString,
+    data_json::AbstractString,
+    ctx::CommContext,
+)::Union{Ok{Nothing,WireError},Err{Nothing,WireError}}
+    target = String(target_name)
+    cid = String(comm_id)
+    handler = get(registry.handlers, target, nothing)
+    if handler === nothing
+        _emit_comm_close(ctx.publish_fn, ctx.session, ctx.parent_header_json, cid)
+        return Err{Nothing,WireError}(WireError(:unknown_comm_target, "No handler registered for comm target '$target'"))
+    end
+    registry.open_comms[cid] = target
+    handler.on_open(cid, String(data_json), ctx)
+    return Ok{Nothing,WireError}(nothing)
+end
+
+function route_comm_msg!(
+    registry::CommRegistry,
+    comm_id::AbstractString,
+    data_json::AbstractString,
+    ctx::CommContext,
+)::Union{Ok{Nothing,WireError},Err{Nothing,WireError}}
+    cid = String(comm_id)
+    target = get(registry.open_comms, cid, nothing)
+    if target === nothing
+        return Err{Nothing,WireError}(WireError(:unknown_comm_id, "Comm '$cid' is not open"))
+    end
+    handler = get(registry.handlers, target, nothing)
+    if handler === nothing
+        return Err{Nothing,WireError}(WireError(:unknown_comm_target, "Handler missing for comm target '$target'"))
+    end
+    handler.on_msg(cid, String(data_json), ctx)
+    return Ok{Nothing,WireError}(nothing)
+end
+
+function route_comm_close!(
+    registry::CommRegistry,
+    comm_id::AbstractString,
+)::Union{Ok{Nothing,WireError},Err{Nothing,WireError}}
+    cid = String(comm_id)
+    target = pop!(registry.open_comms, cid, nothing)
+    target === nothing && return Ok{Nothing,WireError}(nothing)
+    handler = get(registry.handlers, target, nothing)
+    handler !== nothing && handler.on_close(cid)
+    return Ok{Nothing,WireError}(nothing)
+end
+
+function comm_info_dict(
+    registry::CommRegistry,
+    target_filter::AbstractString = "",
+)::Dict{String,Dict{String,String}}
+    out = Dict{String,Dict{String,String}}()
+    for (cid, target) in registry.open_comms
+        if isempty(target_filter) || target == target_filter
+            out[cid] = Dict("target_name" => target)
+        end
+    end
+    return out
+end
+
 struct KernelCallbacks
     on_execute::Function
     on_is_complete::Function
@@ -353,6 +441,17 @@ function dispatch_shell_message!(
                 comm_id = String(get(content, :comm_id, ""))
                 delete!(comm_targets, comm_id)
                 callbacks.on_comm_close(comm_id)
+
+            elseif msg_type == "comm_info_request"
+                target_filter = String(get(content, :target_name, ""))
+                comms = Dict{String,Dict{String,String}}()
+                for (cid, target) in comm_targets
+                    if isempty(target_filter) || target == target_filter
+                        comms[cid] = Dict("target_name" => target)
+                    end
+                end
+                reply_content = JSON3.write(Dict("status" => "ok", "comms" => comms))
+                reply_fn(WireMessage(msg.identities, make_header("comm_info_reply", session), msg.header_json, "{}", reply_content))
 
             elseif msg_type == "execute_request"
                 code = String(get(content, :code, ""))

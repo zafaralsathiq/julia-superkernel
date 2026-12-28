@@ -224,4 +224,49 @@ using JWire
             (state = "idle", parent = "boom-1"),
         ]
     end
+
+    @testset "CommRegistry and comm_info_request" begin
+        reg = CommRegistry()
+        events = String[]
+        published = WireMessage[]
+        pub = m -> push!(published, m)
+
+        register_comm_target!(reg, "positron.variables", CommHandler(
+            (cid, data, ctx) -> push!(events, "open:$cid"),
+            (cid, data, ctx) -> push!(events, "msg:$cid:$data"),
+            cid -> push!(events, "close:$cid"),
+        ))
+
+        ctx_ok = CommContext("v1", "positron.variables", """{"msg_id":"o1"}""", "s1", pub)
+        @test is_ok(route_comm_open!(reg, "positron.variables", "v1", "{}", ctx_ok))
+        @test is_ok(route_comm_msg!(reg, "v1", """{"method":"list"}""", ctx_ok))
+        @test comm_info_dict(reg) == Dict("v1" => Dict("target_name" => "positron.variables"))
+        @test isempty(comm_info_dict(reg, "other.target"))
+
+        # Unknown target sends comm_close and returns Err
+        ctx_bad = CommContext("bad1", "nope", """{"msg_id":"o2"}""", "s1", pub)
+        r_bad = route_comm_open!(reg, "nope", "bad1", "{}", ctx_bad)
+        @test is_err(r_bad)
+        @test unwrap_err(r_bad).code == :unknown_comm_target
+        @test any(m -> String(JSON3.read(m.header_json).msg_type) == "comm_close" &&
+                       String(JSON3.read(m.content_json).comm_id) == "bad1", published)
+
+        # Unknown comm_id on comm_msg returns Err
+        @test unwrap_err(route_comm_msg!(reg, "missing", "{}", ctx_bad)).code == :unknown_comm_id
+
+        # Close is routed and idempotent
+        @test is_ok(route_comm_close!(reg, "v1"))
+        @test is_ok(route_comm_close!(reg, "v1"))
+        @test events == ["open:v1", "msg:v1:{\"method\":\"list\"}", "close:v1"]
+
+        # comm_info_request via dispatch_shell_message!
+        replies = WireMessage[]
+        cbs = KernelCallbacks((args...) -> (status="ok", result_text="", error_name="", error_value="", traceback=String[]), _ -> "complete", (args...) -> nothing, (args...) -> nothing, _ -> nothing, "b", "1.12.7")
+        info_msg = WireMessage(Vector{UInt8}[], """{"msg_id":"ci-1","msg_type":"comm_info_request","session":"s1"}""", "{}", "{}", """{"target_name":"positron.variables"}""")
+        r_info = dispatch_shell_message!(info_msg, "s1", Ref(0), Dict("v1" => "positron.variables", "p1" => "positron.plot"), cbs, m -> push!(replies, m), _ -> nothing)
+        @test is_ok(r_info)
+        @test length(replies) == 1
+        comms = JSON3.read(replies[1].content_json).comms
+        @test haskey(comms, :v1) && !haskey(comms, :p1)
+    end
 end
