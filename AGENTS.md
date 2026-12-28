@@ -25,7 +25,7 @@ This repository builds a modular, Blood-inspired **Julia Super-Kernel** (Jupyter
 │   ├── JTableView.jl/        # Layer 1: Lazy Tables.jl paging/sort/filter (positron.dataExplorer)
 │   ├── JPlotSink.jl/         # Layer 1: MIME plot capture (positron.plot)
 │   ├── JLiveLSP.jl/          # Layer 1: Live Main/column completions + keystroke AST diagnostics
-│   ├── JDap.jl/              # Layer 1 (planned, Phase 4): In-session DebugAdapter.jl bridge
+│   ├── JDap.jl/              # Layer 1: In-session DAP state & breakpoint registry
 │   └── JuliaSuperKernel.jl/  # Layer 3: Thin host coordinator glue
 ├── apps/
 │   ├── jcheck/               # Layer 2: Standalone AST purity, layer, & FFI checker CLI
