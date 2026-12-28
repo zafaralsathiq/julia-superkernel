@@ -5,7 +5,7 @@ using JWire
 using StrictCore
 
 export SuperKernelConfig, SuperKernelSession
-export parse_cli_args, check_code_complete, make_callbacks, run_superkernel
+export parse_cli_args, check_code_complete, check_code_complete_with_indent, make_callbacks, run_superkernel
 export threadpool_status, spawn_interactive, spawn_compute
 
 const VARIABLES_TARGET = "positron.variables"
@@ -70,22 +70,58 @@ function parse_cli_args(args::Vector{String})::Union{Ok{SuperKernelConfig,String
     return Ok{SuperKernelConfig,String}(SuperKernelConfig(conn_file, project_path, lsp_port, dap_port))
 end
 
-function check_code_complete(code::AbstractString)::String
-    stripped = strip(code)
-    isempty(stripped) && return "complete"
-    try
-        ex = Meta.parseall(String(code))
-        for arg in ex.args
-            if Meta.isexpr(arg, :incomplete)
-                return "incomplete"
-            elseif Meta.isexpr(arg, :error)
-                return "invalid"
-            end
+const BLOCK_OPENERS = Set{String}([
+    "function", "if", "for", "while", "let", "try", "struct",
+    "module", "begin", "macro", "quote", "mutable",
+])
+
+function _compute_indent(code::AbstractString)::String
+    lines = split(code, '\n')
+    last_nonempty = ""
+    for i in length(lines):-1:1
+        s = strip(lines[i])
+        if !isempty(s)
+            last_nonempty = s
+            break
         end
-        return "complete"
-    catch
-        return "invalid"
     end
+    isempty(last_nonempty) && return ""
+    tokens = split(last_nonempty)
+    if (!isempty(tokens) && tokens[1] in BLOCK_OPENERS) ||
+       endswith(last_nonempty, " do") ||
+       last_nonempty == "do" ||
+       endswith(last_nonempty, " else") ||
+       startswith(last_nonempty, "elseif ") ||
+       startswith(last_nonempty, "catch") ||
+       startswith(last_nonempty, "finally")
+        return "    "
+    end
+    return ""
+end
+
+function check_code_complete(code::AbstractString)::String
+    return check_code_complete_with_indent(code).status
+end
+
+function check_code_complete_with_indent(code::AbstractString)
+    stripped = strip(code)
+    isempty(stripped) && return (status = "complete", indent = "")
+    ex = try
+        Meta.parseall(String(code))
+    catch e
+        if e isa Meta.ParseError
+            return (status = "invalid", indent = "")
+        end
+        rethrow(e)
+    end
+    for arg in ex.args
+        if Meta.isexpr(arg, :incomplete)
+            return (status = "incomplete", indent = _compute_indent(code))
+        elseif Meta.isexpr(arg, :error)
+            return (status = "invalid", indent = "")
+        end
+    end
+    return (status = "complete", indent = "")
 end
 
 function _now_ms(cap::ClockCap = LiveClock())::Int64
@@ -230,7 +266,7 @@ end
 function make_callbacks(session::SuperKernelSession = SuperKernelSession())::KernelCallbacks
     return KernelCallbacks(
         (code, silent, emit_stream) -> _execute_in_module(session, code, silent, emit_stream),
-        check_code_complete,
+        check_code_complete_with_indent,
         (target, comm_id, data_json, ctx) -> begin
             if target == VARIABLES_TARGET
                 session.variables_comm_id = comm_id

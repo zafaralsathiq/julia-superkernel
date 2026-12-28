@@ -439,8 +439,18 @@ function dispatch_shell_message!(
 
             elseif msg_type == "is_complete_request"
                 code = String(get(content, :code, ""))
-                status = String(callbacks.on_is_complete(code))
-                reply_content = JSON3.write(Dict("status" => status))
+                res_ic = callbacks.on_is_complete(code)
+                if res_ic isa NamedTuple
+                    status = String(res_ic.status)
+                    indent = String(get(res_ic, :indent, ""))
+                else
+                    status = String(res_ic)
+                    indent = ""
+                end
+                payload = status == "incomplete" ?
+                    Dict("status" => status, "indent" => indent) :
+                    Dict("status" => status)
+                reply_content = JSON3.write(payload)
                 reply_fn(WireMessage(msg.identities, make_header("is_complete_reply", session), msg.header_json, "{}", reply_content))
 
             elseif msg_type == "comm_open"

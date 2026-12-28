@@ -25,6 +25,24 @@ using JuliaSuperKernel
         @test check_code_complete("x = 42") == "complete"
         @test check_code_complete("x = 1\ny = 2") == "complete"
         @test check_code_complete("function f(x)\n  x + 1") == "incomplete"
+
+        ic = check_code_complete_with_indent("function f(x)")
+        @test ic.status == "incomplete"
+        @test ic.indent == "    "
+
+        inv = check_code_complete_with_indent("x = 1 + )")
+        @test inv.status == "invalid"
+        @test inv.indent == ""
+
+        # Verify is_complete_reply carries indent over JWire
+        replies = WireMessage[]
+        cbs = make_callbacks(SuperKernelSession(Module(:ICMod)))
+        req = WireMessage(Vector{UInt8}[], """{"msg_id":"ic-1","msg_type":"is_complete_request","session":"s1"}""", "{}", "{}", """{"code":"function f(x)"}""")
+        r = dispatch_shell_message!(req, "s1", Ref(0), Dict{String,String}(), cbs, m -> push!(replies, m), _ -> nothing)
+        @test is_ok(r)
+        @test length(replies) == 1
+        @test occursin("\"status\":\"incomplete\"", replies[1].content_json)
+        @test occursin("\"indent\":\"    \"", replies[1].content_json)
     end
 
     @testset "end-to-end console execute + positron.variables comm" begin
