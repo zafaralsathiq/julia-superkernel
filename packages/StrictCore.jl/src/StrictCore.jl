@@ -100,12 +100,12 @@ mutable struct SimWire <: WireCap
     SimWire(inbox::Vector{String} = String[]) = new(String[], copy(inbox))
 end
 
-function wire_send!(cap::SimWire, payload::String)::Result
+function wire_send!(cap::SimWire, payload::String)::Union{Ok{Nothing,String},Err{Nothing,String}}
     push!(cap.sent, payload)
     return Ok{Nothing,String}(nothing)
 end
 
-function wire_recv!(cap::SimWire)::Result
+function wire_recv!(cap::SimWire)::Union{Ok{String,Symbol},Err{String,Symbol}}
     isempty(cap.inbox) && return Err{String,Symbol}(:empty)
     return Ok{String,Symbol}(popfirst!(cap.inbox))
 end

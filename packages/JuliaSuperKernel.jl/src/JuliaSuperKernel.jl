@@ -29,7 +29,7 @@ mutable struct SuperKernelSession
         new(InspectorState(), "", nothing, "", target_module)
 end
 
-function parse_cli_args(args::Vector{String})::Result
+function parse_cli_args(args::Vector{String})::Union{Ok{SuperKernelConfig,String},Err{SuperKernelConfig,String}}
     conn_file = ""
     project_path = ""
     lsp_port = Int64(0)
@@ -47,12 +47,12 @@ function parse_cli_args(args::Vector{String})::Result
         elseif arg == "--lsp-port" && i < length(args)
             i += 1
             parsed = tryparse(Int64, args[i])
-            parsed === nothing && return Err("Invalid --lsp-port: $(args[i])")
+            parsed === nothing && return Err{SuperKernelConfig,String}("Invalid --lsp-port: $(args[i])")
             lsp_port = parsed
         elseif arg == "--dap-port" && i < length(args)
             i += 1
             parsed = tryparse(Int64, args[i])
-            parsed === nothing && return Err("Invalid --dap-port: $(args[i])")
+            parsed === nothing && return Err{SuperKernelConfig,String}("Invalid --dap-port: $(args[i])")
             dap_port = parsed
         elseif arg == "--logfile" && i < length(args)
             i += 1
@@ -64,9 +64,9 @@ function parse_cli_args(args::Vector{String})::Result
     end
 
     if isempty(conn_file)
-        return Err("Missing --connection-file <path>")
+        return Err{SuperKernelConfig,String}("Missing --connection-file <path>")
     end
-    return Ok(SuperKernelConfig(conn_file, project_path, lsp_port, dap_port))
+    return Ok{SuperKernelConfig,String}(SuperKernelConfig(conn_file, project_path, lsp_port, dap_port))
 end
 
 function check_code_complete(code::AbstractString)::String
@@ -87,8 +87,8 @@ function check_code_complete(code::AbstractString)::String
     end
 end
 
-function _now_ms()::Int64
-    return Int64(round(time() * 1000))
+function _now_ms(cap::ClockCap = LiveClock())::Int64
+    return now_ms(cap)
 end
 
 function _emit_variables_event!(session::SuperKernelSession, ctx::Union{CommContext,Nothing} = nothing)
