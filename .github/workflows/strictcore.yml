@@ -6,13 +6,18 @@ on:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: julia-actions/setup-julia@v2
         with:
           version: "1.12"
       - name: Layer 0–3 package tests
+        shell: bash
         run: |
           julia --project=packages/StrictCore.jl -e 'using Pkg; Pkg.test()'
           julia --project=packages/JPlotSink.jl -e 'using Pkg; Pkg.test()'
@@ -23,10 +28,13 @@ jobs:
           julia --project=packages/JDap.jl -e 'using Pkg; Pkg.test()'
           julia --threads=auto,1 --project=packages/JuliaSuperKernel.jl -e 'using Pkg; Pkg.test(julia_args=`--threads=auto,1`)'
       - name: Layer 2 app tests
+        shell: bash
         run: |
           julia --project=apps/jcheck -e 'using Pkg; Pkg.test()'
           julia --project=apps/jgrep -e 'using Pkg; Pkg.test()'
       - name: Trim builds and standalone jcheck/jgrep gates
+        if: runner.os == 'Linux'
+        shell: bash
         run: |
           julia -e 'using Pkg; Pkg.Apps.add("JuliaC")'
           bash scripts/check_strictcore_trim.sh

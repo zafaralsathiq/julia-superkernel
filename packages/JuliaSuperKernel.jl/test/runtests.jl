@@ -278,4 +278,47 @@ using JuliaSuperKernel
         @test length(JuliaSuperKernel.JDap.list_breakpoints(session.dap, "/tmp/app.jl")) == 2
         @test JuliaSuperKernel.JDap.clear_breakpoints!(session.dap, "/tmp/app.jl") == 2
     end
+
+    @testset "Phase 5 crash recovery and malformed comm resilience" begin
+        mod = Module(:RecoveryMod)
+        s1 = SuperKernelSession(mod)
+        cbs1 = make_callbacks(s1)
+        published = WireMessage[]
+        comm_targets = Dict{String,String}()
+        ecount = Ref(0)
+
+        # User error in execute leaves session healthy for subsequent calls
+        err_res = cbs1.on_execute("error(\"simulated crash\")", false, (_, _) -> nothing)
+        @test err_res.status == "error"
+        @test occursin("simulated crash", err_res.error_value)
+        ok_res = cbs1.on_execute("survivor = 77", false, (_, _) -> nothing)
+        @test ok_res.status == "ok"
+
+        # Fresh session reconstructs state from surviving module cleanly
+        s2 = SuperKernelSession(mod)
+        cbs2 = make_callbacks(s2)
+        open_vars = WireMessage(
+            Vector{UInt8}[],
+            """{"msg_id":"rec-open","msg_type":"comm_open","session":"s2"}""",
+            "{}",
+            "{}",
+            """{"comm_id":"vars-rec","target_name":"positron.variables","data":{}}""",
+        )
+        @test is_ok(dispatch_shell_message!(open_vars, "s2", ecount, comm_targets, cbs2, _ -> nothing, m -> push!(published, m)))
+        @test any(m -> occursin("\"display_name\":\"survivor\"", m.content_json) && occursin("\"display_value\":\"77\"", m.content_json), published)
+        @test [i.label for i in live_completions(s2, "surv")] == ["survivor"]
+        @test isempty(s2.data_explorers)
+        @test isempty(s2.plot_comms)
+
+        # Malformed JSON-RPC payload returns -32602 error without crashing
+        bad_rpc = WireMessage(
+            Vector{UInt8}[],
+            """{"msg_id":"rec-bad","msg_type":"comm_msg","session":"s2"}""",
+            "{}",
+            "{}",
+            """{"comm_id":"vars-rec","data":"{not-json"}""",
+        )
+        @test is_ok(dispatch_shell_message!(bad_rpc, "s2", ecount, comm_targets, cbs2, _ -> nothing, m -> push!(published, m)))
+        @test any(m -> occursin("-32602", m.content_json) && occursin("Invalid JSON-RPC payload", m.content_json), published)
+    end
 end

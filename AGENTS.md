@@ -101,8 +101,8 @@ Do not build features from later phases until the current phase's exit gate pass
 | **1. Vertical Slice** | `StrictCore.jl`, `JWire.jl`, `JInspect.jl`, thin `JuliaSuperKernel.jl` | Positron Console executes Julia and updates Variables pane |
 | **2. Tables & Plots** | `JTableView.jl`, `JPlotSink.jl` | 100k-row `Tables.jl` paging/sort/filter under 50 ms; MIME plots render |
 | **3. Native CLIs** | `jcheck`, `jgrep` (skip `jfd`/`jjq` until post-v1.0) | Both run standalone under 100 ms and pass on Phase 1–2 bricks |
-| **4. Live LSP & DAP** | `JLiveLSP.jl`, `JDap.jl` *(planned)* | Live completions + keystroke `jcheck` + save-time `JETLS.jl` + live breakpoints |
-| **5. Upstream PR** | Crash-recovery tests, cross-platform CI, `positron-julia` opt-in backend PR *(planned)* | CI green on Linux/Windows; clean opt-in toggle in `positron-julia` |
+| **4. Live LSP & DAP** | `JLiveLSP.jl`, `JDap.jl` | Live completions + keystroke `jcheck` + save-time `JETLS.jl` + live breakpoints |
+| **5. Upstream PR** | Crash-recovery tests, cross-platform CI, `positron-julia` opt-in backend PR *(in progress)* | CI green on Linux/Windows; clean opt-in toggle in `positron-julia` |
 
 ---
 
