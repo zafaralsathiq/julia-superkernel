@@ -40,6 +40,7 @@ mutable struct SuperKernelSession
     plot_session::String
     last_publish::Union{Function,Nothing}
     last_session::String
+    comms::CommRegistry
     dap::DapSession
     target_module::Module
 
@@ -53,6 +54,7 @@ mutable struct SuperKernelSession
             Dict{String,PlotPayload}(),
             "", nothing, "",
             nothing, "",
+            CommRegistry(),
             DapSession(),
             target_module,
         )
@@ -237,6 +239,7 @@ function _open_data_explorer_for_value!(
         de_id = "de-$(session.data_explorer_next_id)"
     end
     session.data_explorers[de_id] = unwrap(tv_res)::TableViewState
+    session.comms.open_comms[de_id] = DATA_EXPLORER_TARGET
     send_comm_open!(ctx.publish_fn, ctx.session, ctx.parent_header_json, DATA_EXPLORER_TARGET, de_id, "{}")
     return Ok{String,TableError}(de_id)
 end
@@ -587,6 +590,7 @@ function _flush_plots!(session::SuperKernelSession)
 
     for p in plots
         session.plot_comms[p.id] = p
+        session.comms.open_comms[p.id] = PLOT_TARGET
         send_comm_open!(pub, sess, "{}", PLOT_TARGET, p.id, "{}")
         ctx = CommContext(p.id, PLOT_TARGET, "{}", sess, pub)
         send_comm_event!(ctx, "show", Dict{String,Any}())
@@ -601,7 +605,48 @@ function _safe_format_result(value)::String
     end
 end
 
+function _register_default_comms!(session::SuperKernelSession)
+    register_comm_target!(session.comms, VARIABLES_TARGET, CommHandler(
+        (comm_id, data_json, ctx) -> begin
+            session.variables_comm_id = comm_id
+            session.variables_publish = ctx.publish_fn
+            session.variables_session = ctx.session
+            _emit_variables_event!(session, ctx)
+        end,
+        (comm_id, data_json, ctx) -> _handle_variables_msg!(session, data_json, ctx),
+        comm_id -> begin
+            if comm_id == session.variables_comm_id
+                session.variables_comm_id = ""
+                session.variables_publish = nothing
+            end
+        end,
+    ))
+    register_comm_target!(session.comms, DATA_EXPLORER_TARGET, CommHandler(
+        (comm_id, data_json, ctx) -> _handle_data_explorer_open!(session, comm_id, data_json),
+        (comm_id, data_json, ctx) -> _handle_data_explorer_msg!(session, comm_id, data_json, ctx),
+        comm_id -> delete!(session.data_explorers, comm_id),
+    ))
+    register_comm_target!(session.comms, PLOT_TARGET, CommHandler(
+        (comm_id, data_json, ctx) -> begin
+            session.plot_comm_id = comm_id
+            session.plot_publish = ctx.publish_fn
+            session.plot_session = ctx.session
+            _flush_plots!(session)
+        end,
+        (comm_id, data_json, ctx) -> _handle_plot_msg!(session, comm_id, data_json, ctx),
+        comm_id -> begin
+            if comm_id == session.plot_comm_id
+                session.plot_comm_id = ""
+                session.plot_publish = nothing
+            end
+            delete!(session.plot_comms, comm_id)
+        end,
+    ))
+    return session.comms
+end
+
 function make_callbacks(session::SuperKernelSession = SuperKernelSession())::KernelCallbacks
+    _register_default_comms!(session)
     return KernelCallbacks(
         (code, silent, emit_stream) -> begin
             res = _execute_in_module(session, code, silent, emit_stream)
@@ -612,42 +657,10 @@ function make_callbacks(session::SuperKernelSession = SuperKernelSession())::Ker
         (target, comm_id, data_json, ctx) -> begin
             session.last_publish = ctx.publish_fn
             session.last_session = ctx.session
-            if target == VARIABLES_TARGET
-                session.variables_comm_id = comm_id
-                session.variables_publish = ctx.publish_fn
-                session.variables_session = ctx.session
-                _emit_variables_event!(session, ctx)
-            elseif target == DATA_EXPLORER_TARGET
-                _handle_data_explorer_open!(session, comm_id, data_json)
-            elseif target == PLOT_TARGET
-                session.plot_comm_id = comm_id
-                session.plot_publish = ctx.publish_fn
-                session.plot_session = ctx.session
-                _flush_plots!(session)
-            end
+            route_comm_open!(session.comms, target, comm_id, data_json, ctx)
         end,
-        (comm_id, data_json, ctx) -> begin
-            if comm_id == session.variables_comm_id || ctx.target_name == VARIABLES_TARGET
-                _handle_variables_msg!(session, data_json, ctx)
-            elseif haskey(session.data_explorers, comm_id) || ctx.target_name == DATA_EXPLORER_TARGET
-                _handle_data_explorer_msg!(session, comm_id, data_json, ctx)
-            elseif haskey(session.plot_comms, comm_id) || ctx.target_name == PLOT_TARGET
-                _handle_plot_msg!(session, comm_id, data_json, ctx)
-            end
-        end,
-        comm_id -> begin
-            if comm_id == session.variables_comm_id
-                session.variables_comm_id = ""
-                session.variables_publish = nothing
-            elseif comm_id == session.plot_comm_id
-                session.plot_comm_id = ""
-                session.plot_publish = nothing
-            elseif haskey(session.plot_comms, comm_id)
-                delete!(session.plot_comms, comm_id)
-            else
-                delete!(session.data_explorers, comm_id)
-            end
-        end,
+        (comm_id, data_json, ctx) -> route_comm_msg!(session.comms, comm_id, data_json, ctx),
+        comm_id -> route_comm_close!(session.comms, comm_id),
         "Julia $(VERSION) (JuliaSuperKernel 0.1.0)",
         string(VERSION.major, '.', VERSION.minor, '.', VERSION.patch),
     )
@@ -671,7 +684,11 @@ function run_superkernel(args::Vector{String})::Cint
         Base.ACTIVE_PROJECT[] = cfg.project_path
     end
 
-    res = run_kernel(unwrap(conn_res), make_callbacks(SuperKernelSession(Main)))
+    res = run_kernel(
+        unwrap(conn_res),
+        make_callbacks(SuperKernelSession(Main));
+        spawn_interactive = spawn_interactive,
+    )
     if is_err(res)
         println(stderr, "JuliaSuperKernel runtime error: ", unwrap_err(res).message)
         return Cint(1)

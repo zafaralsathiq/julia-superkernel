@@ -320,5 +320,19 @@ using JuliaSuperKernel
         )
         @test is_ok(dispatch_shell_message!(bad_rpc, "s2", ecount, comm_targets, cbs2, _ -> nothing, m -> push!(published, m)))
         @test any(m -> occursin("-32602", m.content_json) && occursin("Invalid JSON-RPC payload", m.content_json), published)
+
+        # CommRegistry rejects unknown target with comm_close
+        unknown_open = WireMessage(
+            Vector{UInt8}[],
+            """{"msg_id":"rec-unk","msg_type":"comm_open","session":"s2"}""",
+            "{}",
+            "{}",
+            """{"comm_id":"unk-1","target_name":"positron.unknown","data":{}}""",
+        )
+        @test is_ok(dispatch_shell_message!(unknown_open, "s2", ecount, comm_targets, cbs2, _ -> nothing, m -> push!(published, m)))
+        @test any(m -> occursin("comm_close", m.header_json) && occursin("unk-1", m.content_json), published)
+        @test haskey(s2.comms.handlers, "positron.variables")
+        @test haskey(s2.comms.handlers, "positron.dataExplorer")
+        @test haskey(s2.comms.handlers, "positron.plot")
     end
 end

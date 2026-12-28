@@ -641,12 +641,20 @@ function _recv_multipart(sock::ZMQ.Socket)::Vector{Vector{UInt8}}
     return frames
 end
 
+function _default_spawn_interactive(f::Function)::Task
+    if Threads.threadpoolsize(:interactive) > 0
+        return Threads.@spawn :interactive f()
+    end
+    return Threads.@spawn :default f()
+end
+
 """
 Run the blocking ZeroMQ kernel loop until a `shutdown_request` arrives.
 """
 function run_kernel(
     conn::ConnectionInfo,
-    callbacks::KernelCallbacks,
+    callbacks::KernelCallbacks;
+    spawn_interactive::Function = _default_spawn_interactive,
 )::Union{Ok{Nothing,WireError},Err{Nothing,WireError}}
     return try_wire(Nothing, :zmq_runtime_error) do
         ctx = ZMQ.Context()
@@ -672,7 +680,7 @@ function run_kernel(
             _send_multipart(iopub, encode_wire_frames(out, conn.key))
         end
 
-        hb_task = Threads.@spawn begin
+        hb_task = spawn_interactive() do
             while !shutdown[]
                 try
                     bytes = ZMQ.recv(hb, Vector{UInt8})
@@ -684,7 +692,7 @@ function run_kernel(
             end
         end
 
-        control_task = Threads.@spawn begin
+        control_task = spawn_interactive() do
             while !shutdown[]
                 try
                     frames = _recv_multipart(control)
