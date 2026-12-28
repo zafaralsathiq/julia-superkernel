@@ -68,4 +68,24 @@ using JuliaSuperKernel
         @test is_ok(r_list)
         @test any(m -> occursin("\"display_name\":\"x\"", m.content_json) && occursin("\"display_value\":\"42\"", m.content_json), published)
     end
+
+    @testset "threadpool isolation (:interactive vs :default)" begin
+        st = threadpool_status()
+        @test st.default_threads >= 1
+        @test st.has_interactive == (st.interactive_threads > 0)
+
+        done_compute = Ref(false)
+        t_compute = spawn_compute() do
+            sleep(0.3)
+            done_compute[] = true
+            return :compute_done
+        end
+
+        t_heartbeat = spawn_interactive() do
+            return :pong
+        end
+        @test fetch(t_heartbeat) == :pong
+        @test fetch(t_compute) == :compute_done
+        @test done_compute[] == true
+    end
 end

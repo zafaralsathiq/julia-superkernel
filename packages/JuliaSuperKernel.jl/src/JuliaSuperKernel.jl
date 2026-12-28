@@ -6,6 +6,7 @@ using StrictCore
 
 export SuperKernelConfig, SuperKernelSession
 export parse_cli_args, check_code_complete, make_callbacks, run_superkernel
+export threadpool_status, spawn_interactive, spawn_compute
 
 const VARIABLES_TARGET = "positron.variables"
 const INVALID_PARAMS = -32602
@@ -89,6 +90,33 @@ end
 
 function _now_ms(cap::ClockCap = LiveClock())::Int64
     return now_ms(cap)
+end
+
+"""
+Return the active threadpool sizing: `(default_threads, interactive_threads, has_interactive)`.
+"""
+function threadpool_status()
+    n_def = Threads.threadpoolsize(:default)
+    n_int = Threads.threadpoolsize(:interactive)
+    return (default_threads = n_def, interactive_threads = n_int, has_interactive = n_int > 0)
+end
+
+"""
+Spawn low-latency work (heartbeat, `JInspect`, comms) on `:interactive` when available.
+Falls back to `:default` if the process was started without an `:interactive` threadpool.
+"""
+function spawn_interactive(f::Function)::Task
+    if Threads.threadpoolsize(:interactive) > 0
+        return Threads.@spawn :interactive f()
+    end
+    return Threads.@spawn :default f()
+end
+
+"""
+Spawn heavy user compute work on the `:default` threadpool so interactive tasks stay responsive.
+"""
+function spawn_compute(f::Function)::Task
+    return Threads.@spawn :default f()
 end
 
 function _emit_variables_event!(session::SuperKernelSession, ctx::Union{CommContext,Nothing} = nothing)
