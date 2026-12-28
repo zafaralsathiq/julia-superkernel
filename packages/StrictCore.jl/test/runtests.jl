@@ -58,4 +58,81 @@ end
         @test LiveEnv() isa AbstractCapability
         @test LiveClock() isa AbstractCapability
     end
+
+    @testset "@try macro" begin
+        function try_unwrap_ok(flag::Bool)::Union{Ok{Int64,String},Err{Int64,String}}
+            r = flag ? Ok{Int64,String}(42) : Err{Int64,String}("boom")
+            v = @try r
+            return Ok{Int64,String}(v + 1)
+        end
+
+        function try_early_return(flag::Bool, ran_after::Base.RefValue{Bool})
+            r = flag ? Ok{Int64,String}(10) : Err{Int64,String}("stop")
+            v = @try r
+            ran_after[] = true
+            return Ok{Int64,String}(v * 2)
+        end
+
+        function try_eval_once(counter::Base.RefValue{Int64})
+            fetch() = (counter[] += 1; Ok{Int64,String}(7))
+            return Ok{Int64,String}((@try fetch()) + 3)
+        end
+
+        function try_shadowed_locals(flag::Bool)
+            r = "caller_r"
+            res = "caller_res"
+            tmp = "caller_tmp"
+            val = "caller_val"
+            try_result = "caller_try_result"
+            Ok = "shadowed_Ok"
+            Err = "shadowed_Err"
+            Result = "shadowed_Result"
+            is_ok = x -> false
+            throw = x -> error("shadowed throw called")
+            TypeError = "shadowed_TypeError"
+            input = flag ? StrictCore.Ok{Int64,String}(9) : StrictCore.Err{Int64,String}("err")
+            got = @try input
+            return (got, r, res, tmp, val, try_result, Ok, Err, Result, is_ok(1), throw, TypeError)
+        end
+
+        function try_non_result(x)
+            return @try x
+        end
+
+        # Ok path and zero-allocation check (warm up first)
+        @test unwrap(try_unwrap_ok(true)) == 43
+        @test (@allocated try_unwrap_ok(true)) == 0
+
+        # Err path short-circuits before subsequent statements
+        ran_after = Ref(false)
+        res_err = try_early_return(false, ran_after)
+        @test is_err(res_err)
+        @test unwrap_err(res_err) == "stop"
+        @test !ran_after[]
+
+        ran_after_ok = Ref(false)
+        res_ok = try_early_return(true, ran_after_ok)
+        @test unwrap(res_ok) == 20
+        @test ran_after_ok[]
+
+        # Expression is evaluated exactly once
+        calls = Ref(0)
+        @test unwrap(try_eval_once(calls)) == 10
+        @test calls[] == 1
+
+        # Hygiene with shadowed locals
+        shadow_ok = try_shadowed_locals(true)
+        @test shadow_ok[1] == 9
+        @test shadow_ok[2:6] == ("caller_r", "caller_res", "caller_tmp", "caller_val", "caller_try_result")
+        @test shadow_ok[7:9] == ("shadowed_Ok", "shadowed_Err", "shadowed_Result")
+        @test shadow_ok[10] == false
+        @test shadow_ok[12] == "shadowed_TypeError"
+
+        shadow_err = try_shadowed_locals(false)
+        @test is_err(shadow_err)
+        @test unwrap_err(shadow_err) == "err"
+
+        # Non-Result throws TypeError
+        @test_throws TypeError try_non_result(42)
+    end
 end

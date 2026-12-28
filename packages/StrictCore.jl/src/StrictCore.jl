@@ -1,7 +1,7 @@
 module StrictCore
 
 export Result, Ok, Err, is_ok, is_err, unwrap, unwrap_err, unwrap_or, map_ok, map_err, and_then
-export @strict_struct
+export @strict_struct, var"@try"
 export AbstractCapability, LiveFS, SimFS, LiveEnv, SimEnv, LiveClock, SimClock
 
 """
@@ -113,6 +113,27 @@ macro strict_struct(ex)
     end
 
     return esc(ex)
+end
+
+"""
+    @try expr
+
+Unwrap a `Result{T,E}` in the caller's scope without heap allocation on `Ok`.
+If `expr` evaluates to `Err`, immediately executes `return` with that `Err`
+in the enclosing function. Throws `TypeError` if `expr` is not a `Result`.
+"""
+macro var"try"(ex)
+    tmp = gensym(:try_result)
+    return quote
+        local $tmp = $(esc(ex))
+        if $tmp isa $Ok
+            $tmp.value
+        elseif $tmp isa $Err
+            return $tmp
+        else
+            $(Core.throw)($(Core.TypeError)(Symbol("@try"), $Result, $tmp))
+        end
+    end
 end
 
 end # module StrictCore
