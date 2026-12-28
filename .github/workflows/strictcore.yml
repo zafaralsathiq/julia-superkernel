@@ -40,3 +40,4 @@ jobs:
           bash scripts/check_strictcore_trim.sh
           bash scripts/build_phase3_clis.sh
           apps/jcheck/build/bin/jcheck --strict-all apps/jcheck/src apps/jgrep/src
+          julia --project=packages/JuliaSuperKernel.jl scripts/check_rule_parity.jl
