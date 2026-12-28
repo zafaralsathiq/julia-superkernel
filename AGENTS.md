@@ -9,6 +9,7 @@ This repository builds a modular, Blood-inspired **Julia Super-Kernel** (Jupyter
 - **Target consumer:** `TidierOrg/positron-julia` (opt-in backend), plus standard Jupyter/LSP/DAP clients (VS Code, Neovim, Zed).
 - **Core rule — Strict inside, effortless outside:** Blood-style safety (`Result{T,E}`, explicit capabilities, `@strict_struct`) is enforced on *our* kernel bricks and opt-in `@strict_module` user packages so the IDE never freezes or crashes—it must **never** add friction to interactive exploration in `Main`.
 - **Modular architecture:** Tiny zero-dependency core + sharp, independent single-purpose packages + thin host glue. Never build a monolith.
+- **Blood Style Authority:** All API shapes, error handling, capability boundaries, and CLI outputs must conform to `specs/STYLE_BLOOD_JULIA.md` (grounded in `docs/raw/blood/SKILL.md` and `docs/raw/blood/guide/`).
 - **Runtime target:** Pure Julia **1.12.2+ / 1.13** (`--threads=auto,1` with `:interactive` threadpool), `Pkg.Apps`, and `JuliaC` (`--trim=safe --bundle`) for standalone CLI binaries. Do **not** introduce Rust/`libjulia` or fork the Julia compiler.
 
 ---
