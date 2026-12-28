@@ -5,6 +5,45 @@ export @strict_struct, var"@try"
 export AbstractCapability, ClockCap, WireCap
 export LiveFS, SimFS, LiveEnv, SimEnv, LiveClock, SimClock, LiveWire, SimWire
 export now_ms, advance!, wire_send!, wire_recv!
+export FORBIDDEN_STRICT_CALLS, FORBIDDEN_STRICT_MACROS, FORBIDDEN_STRICT_GLOBALS
+export is_forbidden_strict_call, is_forbidden_strict_macro, is_forbidden_strict_global
+
+"""
+Single canonical rule tables for `@strict_module` / `--strict-all` checks shared by
+Layer 1 (`JLiveLSP.jl`) and Layer 2 (`apps/jcheck`) so they cannot drift.
+"""
+const FORBIDDEN_STRICT_CALLS = (
+    "eval", "Core.eval", "Base.eval",
+    "include", "Core.include", "Base.include",
+    "include_string", "Core.include_string", "Base.include_string",
+    "ccall", "unsafe_load", "unsafe_store!", "unsafe_convert", "unsafe_wrap",
+    "open", "Base.open",
+    "run", "Base.run",
+    "Dates.now",
+    "time", "Base.time",
+)
+
+const FORBIDDEN_STRICT_MACROS = (
+    "ccall", "Base.ccall",
+)
+
+const FORBIDDEN_STRICT_GLOBALS = (
+    "ENV",
+)
+
+@inline function _in_rule_tuple(needle::AbstractString, haystack::Tuple{Vararg{String}})::Bool
+    for item in haystack
+        item == needle && return true
+    end
+    return false
+end
+
+@inline is_forbidden_strict_call(name::AbstractString)::Bool =
+    _in_rule_tuple(name, FORBIDDEN_STRICT_CALLS)
+@inline is_forbidden_strict_macro(name::AbstractString)::Bool =
+    _in_rule_tuple(name, FORBIDDEN_STRICT_MACROS)
+@inline is_forbidden_strict_global(name::AbstractString)::Bool =
+    _in_rule_tuple(name, FORBIDDEN_STRICT_GLOBALS)
 
 """
 Typed result container for Blood-style error handling without exception control flow.

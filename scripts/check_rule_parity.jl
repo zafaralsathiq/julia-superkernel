@@ -61,6 +61,31 @@ const CASES = [
         strict_all = false,
         source = "x = 1 + )\n",
     ),
+    (
+        name = "loophole_cases",
+        strict_all = false,
+        source = """
+        @strict_module module M
+            Base.open("/etc/passwd")
+            Base.run(`ls`)
+            Base.time()
+            Base.eval(:x)
+            @ccall strlen("abc"::Cstring)::Csize_t
+            include_string(M, "1+1")
+            try
+                foo()
+            catch e
+                _ = nothing
+            end
+            try
+                foo()
+            catch e
+                x = 1
+                nothing
+            end
+        end
+        """,
+    ),
 ]
 
 function run_jcheck(path::String, strict_all::Bool)

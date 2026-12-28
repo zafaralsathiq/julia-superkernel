@@ -46,6 +46,31 @@ using jcheck
         diags = check_source(strict, "strict.jl"; strict_all = false)
         codes = [d.code for d in diags]
         @test count(==("forbidden_call"), codes) == 4
+
+        loophole = """@strict_module module M
+  Base.open("/etc/passwd")
+  Base.run(`ls`)
+  Base.time()
+  Base.eval(:x)
+  @ccall strlen("abc"::Cstring)::Csize_t
+  include_string(M, "1+1")
+  try
+    foo()
+  catch e
+    _ = nothing
+  end
+  try
+    foo()
+  catch e
+    x = 1
+    nothing
+  end
+end
+"""
+        loop_diags = check_source(loophole, "loophole.jl"; strict_all = false)
+        @test length(loop_diags) == 8
+        @test count(d -> d.code == "forbidden_call" && d.severity == "error", loop_diags) == 6
+        @test count(d -> d.code == "silent_catch" && d.severity == "error", loop_diags) == 2
     end
 
     @testset "Project.toml layer & Manifest.toml FFI rules" begin

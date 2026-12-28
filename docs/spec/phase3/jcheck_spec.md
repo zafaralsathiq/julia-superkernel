@@ -28,15 +28,16 @@ jcheck [--format=text|json] [--allow-ffi] [--strict-ffi] [--strict-all] [--stdin
 2. **Manifest/Project FFI gate (`ffi_dep_disallowed`)** — warning by default, error with `--strict-ffi`, skipped when `--allow-ffi`:
    - Flags `*_jll` or `Libdl` entries in `Manifest.toml` / `Project.toml` (grounded in `docs/raw/blood/guide/ffi.md` L3).
 3. **Silent catch check (`silent_catch`)** — error:
-   - Flags `catch` clauses whose body is empty or only a literal `nothing` / `""` / `()` (grounded in `docs/raw/blood/guide/effects.md` L47).
+   - Flags `catch` clauses whose body is empty or ends with a swallow/discard statement (`nothing`, `""`, `''`, `()`, or `_ = <expr>`) (grounded in `docs/raw/blood/guide/effects.md` L47).
 4. **Untyped return check (`untyped_result`)** — error:
    - Flags bare `::Result` (or `::StrictCore.Result`) return type annotations on function signatures; concrete `Union{Ok{T,E},Err{T,E}}` is required.
 5. **Bare struct check (`bare_struct`)** — warning outside `@strict_module`, error inside `@strict_module` or under `--strict-all`:
    - Flags `struct` / `mutable struct` declarations not wrapped in `@strict_struct` (or `StrictCore.@strict_struct`).
-6. **Opt-in `@strict_module` capability & unsafe gate** (active inside `@strict_module` bodies, or every file under `--strict-all`):
-   - `forbidden_call`: flags `eval`, `Core.eval`, `include`, `Base.include`, `ccall`, `unsafe_load`, `unsafe_store!`, `unsafe_convert`, `unsafe_wrap`, `ENV`, `open`, `run`, `Dates.now`, `time`.
+6. **Opt-in `@strict_module` capability & unsafe gate** (active inside `@strict_module` bodies, or every file under `--strict-all`; consumes the shared `StrictCore.FORBIDDEN_STRICT_*` tables):
+   - `forbidden_call`: flags `eval`/`Core.eval`/`Base.eval`, `include`/`Core.include`/`Base.include`, `include_string`/`Core.include_string`/`Base.include_string`, `ccall`, `unsafe_load`, `unsafe_store!`, `unsafe_convert`, `unsafe_wrap`, `open`/`Base.open`, `run`/`Base.run`, `Dates.now`, `time`/`Base.time`, macros `@ccall`/`Base.@ccall`, and global `ENV`.
    - `parse_error`: flags `Base.JuliaSyntax` parse error nodes (always error).
    - Interactive `Main` console code outside `@strict_module` is never blocked (`AGENTS.md` §3).
+   - Pure checker logic lives in `apps/jcheck/src/core.jl` (passes `--strict-all` with zero bypasses). The thin CLI shell in `apps/jcheck/src/jcheck.jl` handles `include("core.jl")`, `open("/dev/stdin", "r")` as a concrete `IOStream` for `juliac --trim=safe`, and `(@main)`.
 
 ## Hard Exit Gate
 - `juliac --output-exe jcheck --trim=safe --experimental --bundle` succeeds cleanly.

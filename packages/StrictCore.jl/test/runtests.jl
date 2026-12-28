@@ -190,4 +190,16 @@ end
         # Non-Result throws TypeError
         @test_throws TypeError try_non_result(42)
     end
+
+    @testset "shared strict rule table" begin
+        for name in ("eval", "Base.eval", "Core.eval", "open", "Base.open", "run", "Base.run", "time", "Base.time", "include_string", "Base.include_string", "Dates.now")
+            @test is_forbidden_strict_call(name)
+        end
+        @test !is_forbidden_strict_call("println")
+        @test is_forbidden_strict_macro("ccall")
+        @test is_forbidden_strict_macro("Base.ccall")
+        @test !is_forbidden_strict_macro("strict_struct")
+        @test is_forbidden_strict_global("ENV")
+        @test !is_forbidden_strict_global("VERSION")
+    end
 end

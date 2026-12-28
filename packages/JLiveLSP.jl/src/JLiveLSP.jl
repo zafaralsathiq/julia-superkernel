@@ -9,12 +9,6 @@ export LspError, CompletionItem, LiveDiagnostic
 export try_lsp, complete_symbols, complete_table_columns, check_keystroke
 export to_completion_dict, to_diagnostic_dict
 
-const FORBIDDEN_STRICT_CALLS = (
-    "eval", "Core.eval", "include", "Base.include",
-    "ccall", "unsafe_load", "unsafe_store!", "unsafe_convert", "unsafe_wrap",
-    "open", "run", "Dates.now", "time",
-)
-
 @strict_struct struct LspError
     code::Symbol
     message::String
@@ -180,7 +174,7 @@ function _children(node::JS.SyntaxNode)::Vector{JS.SyntaxNode}
     return cs === nothing ? JS.SyntaxNode[] : cs
 end
 
-function _is_empty_or_swallow(stmt::JS.SyntaxNode)::Bool
+function _is_swallow_stmt(stmt::JS.SyntaxNode)::Bool
     k = JS.kind(stmt)
     if k === JS.K"Identifier"
         return _src_str(stmt) == "nothing"
@@ -191,8 +185,16 @@ function _is_empty_or_swallow(stmt::JS.SyntaxNode)::Bool
         return s == "\"\"" || s == "''"
     elseif k === JS.K"tuple"
         return isempty(_children(stmt))
+    elseif k === JS.K"="
+        cs = _children(stmt)
+        return length(cs) == 2 && JS.kind(cs[1]) === JS.K"Identifier" && _src_str(cs[1]) == "_"
     end
     return false
+end
+
+function _is_silent_catch_body(body_stmts::Vector{JS.SyntaxNode})::Bool
+    isempty(body_stmts) && return true
+    return _is_swallow_stmt(body_stmts[end])
 end
 
 function _is_strict_module_call(node::JS.SyntaxNode)::Bool
@@ -219,7 +221,7 @@ end
 
 function _dotted_name(node::JS.SyntaxNode)::String
     k = JS.kind(node)
-    if k === JS.K"Identifier"
+    if k === JS.K"Identifier" || k === JS.K"MacroName"
         return _src_str(node)
     elseif k === JS.K"."
         cs = _children(node)
@@ -232,13 +234,6 @@ function _dotted_name(node::JS.SyntaxNode)::String
         end
     end
     return ""
-end
-
-function _in_tuple(needle::String, haystack::Tuple{Vararg{String}})::Bool
-    for item in haystack
-        item == needle && return true
-    end
-    return false
 end
 
 function _walk_keystroke!(
@@ -261,7 +256,7 @@ function _walk_keystroke!(
         cs = _children(node)
         if length(cs) >= 2
             body_stmts = _children(cs[2])
-            if isempty(body_stmts) || (length(body_stmts) == 1 && _is_empty_or_swallow(body_stmts[1]))
+            if _is_silent_catch_body(body_stmts)
                 push!(diags, LiveDiagnostic("silent_catch", "error", ln, cl, "Silent catch block drops error"))
             end
         end
@@ -288,12 +283,20 @@ function _walk_keystroke!(
             cs = _children(node)
             if !isempty(cs)
                 target = _dotted_name(cs[1])
-                if _in_tuple(target, FORBIDDEN_STRICT_CALLS)
+                if is_forbidden_strict_call(target)
                     push!(diags, LiveDiagnostic("forbidden_call", "error", ln, cl, "Forbidden call '$target' inside @strict_module"))
                 end
             end
-        elseif k === JS.K"Identifier" && _src_str(node) == "ENV"
-            push!(diags, LiveDiagnostic("forbidden_call", "error", ln, cl, "Forbidden global 'ENV' inside @strict_module"))
+        elseif k === JS.K"macrocall"
+            cs = _children(node)
+            if !isempty(cs)
+                target = _dotted_name(cs[1])
+                if is_forbidden_strict_macro(target)
+                    push!(diags, LiveDiagnostic("forbidden_call", "error", ln, cl, "Forbidden macro '@$target' inside @strict_module"))
+                end
+            end
+        elseif k === JS.K"Identifier" && is_forbidden_strict_global(_src_str(node))
+            push!(diags, LiveDiagnostic("forbidden_call", "error", ln, cl, "Forbidden global '$(_src_str(node))' inside @strict_module"))
         end
     end
 
