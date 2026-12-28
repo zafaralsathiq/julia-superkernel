@@ -69,11 +69,11 @@ end
 Single outer exception adapter for third-party `Tables.jl` implementations.
 Converts thrown exceptions into typed `Err(TableError)` values (no silent `catch`).
 """
-function _try_table(f, code::Symbol = :table_access_error)::Result
+function _try_table(f, ::Type{T}, code::Symbol = :table_access_error)::Union{Ok{T,TableError},Err{T,TableError}} where {T}
     try
-        return Ok(f())
+        return Ok{T,TableError}(f())
     catch e
-        return Err(TableError(code, sprint(showerror, e)))
+        return Err{T,TableError}(TableError(code, sprint(showerror, e)))
     end
 end
 
@@ -90,7 +90,7 @@ function open_table_view(
             TableError(:not_a_table, "Value of type $(typeof(tbl)) does not implement Tables.jl"),
         )
     end
-    access = _try_table(:table_access_error) do
+    access = _try_table(Tuple{Vector{String},Vector{AbstractVector}}, :table_access_error) do
         cols_nt = Tables.columns(tbl)
         raw_names = collect(Tables.columnnames(cols_nt))
         col_names = String[String(n) for n in raw_names]
@@ -98,9 +98,9 @@ function open_table_view(
         (col_names, columns)
     end
     if is_err(access)
-        return Err{TableViewState,TableError}(unwrap_err(access)::TableError)
+        return Err{TableViewState,TableError}(unwrap_err(access))
     end
-    col_names, columns = unwrap(access)::Tuple{Vector{String},Vector{AbstractVector}}
+    col_names, columns = unwrap(access)
     nrows = isempty(columns) ? Int64(0) : Int64(length(columns[1]))
     schema = ColumnInfo[
         ColumnInfo(

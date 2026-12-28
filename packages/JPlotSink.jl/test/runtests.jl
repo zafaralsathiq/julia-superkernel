@@ -38,7 +38,6 @@ Base.show(::IO, ::MIME"image/svg+xml", ::HostilePlot) = error("boom render")
     drained = drain_plots!(sink)
     @test length(drained) == 2
     @test plot_count(sink) == 0
-    @test to_wire_dict(drained[1])["mime"] == "image/svg+xml"
 
     # Positron plot_comm.jl PlotResult always base64-encodes payload bytes
     res_svg = to_plot_result_dict(drained[1])

@@ -17,6 +17,8 @@ export run_kernel
 
 const DELIMITER = Vector{UInt8}(codeunits("<IDS|MSG>"))
 const PROTOCOL_VERSION = "5.4"
+const _UNIX_EPOCH = Dates.DateTime(1970, 1, 1)
+const JsonRpcFrame = NamedTuple{(:id, :method, :params),Tuple{Any,String,Dict{String,Any}}}
 
 @strict_struct struct WireError
     code::Symbol
@@ -61,11 +63,19 @@ Single outer exception adapter for external throwing libraries (`ZMQ`, `JSON3`, 
 Converts thrown exceptions into typed `Err(WireError)` values, classifying closed/terminated
 sockets specifically as `:socket_closed`.
 """
-function try_wire(f, code::Symbol = :io_error)::Result
+function try_wire(f, ::Type{T}, code::Symbol = :io_error)::Union{Ok{T,WireError},Err{T,WireError}} where {T}
     try
-        return Ok(f())
+        return Ok{T,WireError}(f())
     catch e
-        return Err(_classify_wire_error(e, code))
+        return Err{T,WireError}(_classify_wire_error(e, code))
+    end
+end
+
+function try_wire(f, code::Symbol = :io_error)::Union{Ok{Any,WireError},Err{Any,WireError}}
+    try
+        return Ok{Any,WireError}(f())
+    catch e
+        return Err{Any,WireError}(_classify_wire_error(e, code))
     end
 end
 
@@ -76,7 +86,7 @@ end
 function parse_connection_json(
     raw::AbstractString,
 )::Union{Ok{ConnectionInfo,WireError},Err{ConnectionInfo,WireError}}
-    res = try_wire(:invalid_connection) do
+    return try_wire(ConnectionInfo, :invalid_connection) do
         obj = JSON3.read(raw)
         ConnectionInfo(
             String(obj.ip),
@@ -90,21 +100,18 @@ function parse_connection_json(
             Int64(obj.hb_port),
         )
     end
-    return is_ok(res) ?
-        Ok{ConnectionInfo,WireError}(unwrap(res)::ConnectionInfo) :
-        Err{ConnectionInfo,WireError}(unwrap_err(res)::WireError)
 end
 
 function parse_connection_file(
     path::AbstractString,
 )::Union{Ok{ConnectionInfo,WireError},Err{ConnectionInfo,WireError}}
-    read_res = try_wire(:connection_file_read) do
+    read_res = try_wire(String, :connection_file_read) do
         read(path, String)
     end
     if is_err(read_res)
-        return Err{ConnectionInfo,WireError}(unwrap_err(read_res)::WireError)
+        return Err{ConnectionInfo,WireError}(unwrap_err(read_res))
     end
-    return parse_connection_json(unwrap(read_res)::String)
+    return parse_connection_json(unwrap(read_res))
 end
 
 function sign_frames(
@@ -191,8 +198,9 @@ function make_header(
     session::AbstractString;
     username::AbstractString = "julia",
     msg_id::AbstractString = string(uuid4()),
+    clock::ClockCap = LiveClock(),
 )::String
-    now_iso = Dates.format(Dates.now(Dates.UTC), dateformat"yyyy-mm-ddTHH:MM:SS.sssZ")
+    now_iso = Dates.format(_UNIX_EPOCH + Dates.Millisecond(now_ms(clock)), dateformat"yyyy-mm-ddTHH:MM:SS.sssZ")
     return JSON3.write(Dict(
         "msg_id" => String(msg_id),
         "username" => String(username),
@@ -226,14 +234,16 @@ end
 """
 Parse a JSON-RPC request frame into `(id, method, params::Dict{String,Any})`.
 """
-function parse_jsonrpc_frame(raw::AbstractString)::Result
-    return try_wire(:invalid_jsonrpc) do
+function parse_jsonrpc_frame(
+    raw::AbstractString,
+)::Union{Ok{JsonRpcFrame,WireError},Err{JsonRpcFrame,WireError}}
+    return try_wire(JsonRpcFrame, :invalid_jsonrpc) do
         obj = JSON3.read(raw, Dict{String,Any})
         method = string(get(obj, "method", ""))
         id = get(obj, "id", nothing)
         raw_params = get(obj, "params", Dict{String,Any}())
         params = raw_params isa Dict{String,Any} ? raw_params : Dict{String,Any}()
-        (id = id, method = method, params = params)
+        JsonRpcFrame((id, method, params))
     end
 end
 
@@ -257,7 +267,7 @@ function send_comm_open!(
     comm_id::AbstractString,
     data_json::AbstractString = "{}",
 )::Union{Ok{Nothing,WireError},Err{Nothing,WireError}}
-    res = try_wire(:comm_open_error) do
+    return try_wire(Nothing, :comm_open_error) do
         header = make_header("comm_open", session)
         parsed = JSON3.read(data_json)
         content = JSON3.write(Dict(
@@ -270,11 +280,13 @@ function send_comm_open!(
         publish_fn(out)
         nothing
     end
-    return is_ok(res) ? Ok{Nothing,WireError}(nothing) : Err{Nothing,WireError}(unwrap_err(res)::WireError)
 end
 
-function send_comm_msg!(ctx::CommContext, data_json::AbstractString)::Result
-    return try_wire(:comm_send_error) do
+function send_comm_msg!(
+    ctx::CommContext,
+    data_json::AbstractString,
+)::Union{Ok{Nothing,WireError},Err{Nothing,WireError}}
+    return try_wire(Nothing, :comm_send_error) do
         header = make_header("comm_msg", ctx.session)
         parsed = JSON3.read(data_json)
         content = JSON3.write(Dict("comm_id" => ctx.comm_id, "data" => parsed))
@@ -285,11 +297,20 @@ function send_comm_msg!(ctx::CommContext, data_json::AbstractString)::Result
     end
 end
 
-function send_comm_event!(ctx::CommContext, method::AbstractString, params)::Result
+function send_comm_event!(
+    ctx::CommContext,
+    method::AbstractString,
+    params,
+)::Union{Ok{Nothing,WireError},Err{Nothing,WireError}}
     return send_comm_msg!(ctx, jsonrpc_notification(method, params))
 end
 
-function send_comm_error!(ctx::CommContext, id, code::Int, message::AbstractString)::Result
+function send_comm_error!(
+    ctx::CommContext,
+    id,
+    code::Int,
+    message::AbstractString,
+)::Union{Ok{Nothing,WireError},Err{Nothing,WireError}}
     return send_comm_msg!(ctx, jsonrpc_error(id, code, message))
 end
 
@@ -434,7 +455,7 @@ function dispatch_shell_message!(
     reply_fn::Function,
     publish_fn::Function,
 )::Union{Ok{Bool,WireError},Err{Bool,WireError}}
-    res = try_wire(:dispatch_error) do
+    return try_wire(Bool, :dispatch_error) do
         header = JSON3.read(msg.header_json)
         content = JSON3.read(msg.content_json)
         msg_type = String(header.msg_type)
@@ -569,7 +590,6 @@ function dispatch_shell_message!(
             should_shutdown
         end
     end
-    return is_ok(res) ? Ok{Bool,WireError}(unwrap(res)::Bool) : Err{Bool,WireError}(unwrap_err(res)::WireError)
 end
 
 """
@@ -583,7 +603,7 @@ function dispatch_control_message!(
     publish_fn::Function;
     on_interrupt::Function = () -> nothing,
 )::Union{Ok{Bool,WireError},Err{Bool,WireError}}
-    res = try_wire(:control_dispatch_error) do
+    return try_wire(Bool, :control_dispatch_error) do
         header = JSON3.read(msg.header_json)
         content = JSON3.read(msg.content_json)
         msg_type = String(header.msg_type)
@@ -603,7 +623,6 @@ function dispatch_control_message!(
             return false
         end
     end
-    return is_ok(res) ? Ok{Bool,WireError}(unwrap(res)::Bool) : Err{Bool,WireError}(unwrap_err(res)::WireError)
 end
 
 function _send_multipart(sock::ZMQ.Socket, frames::Vector{Vector{UInt8}})
@@ -625,8 +644,11 @@ end
 """
 Run the blocking ZeroMQ kernel loop until a `shutdown_request` arrives.
 """
-function run_kernel(conn::ConnectionInfo, callbacks::KernelCallbacks)::Result
-    return try_wire(:zmq_runtime_error) do
+function run_kernel(
+    conn::ConnectionInfo,
+    callbacks::KernelCallbacks,
+)::Union{Ok{Nothing,WireError},Err{Nothing,WireError}}
+    return try_wire(Nothing, :zmq_runtime_error) do
         ctx = ZMQ.Context()
         shell = ZMQ.Socket(ctx, ZMQ.ROUTER)
         iopub = ZMQ.Socket(ctx, ZMQ.PUB)

@@ -4,7 +4,7 @@ using Base64
 using StrictCore
 
 export PlotError, PlotPayload, PlotSink
-export try_plot, capture_plot!, drain_plots!, plot_count, to_wire_dict, to_plot_result_dict
+export try_plot, capture_plot!, drain_plots!, plot_count, to_plot_result_dict
 
 const DEFAULT_WIDTH = Int64(800)
 const DEFAULT_HEIGHT = Int64(600)
@@ -41,24 +41,29 @@ end
 Single outer exception adapter for calling user-defined `Base.show(io, mime, x)`.
 Converts thrown exceptions into typed `Err(PlotError)` values (no silent `catch`).
 """
-function try_plot(f, code::Symbol = :render_error)::Result
+function try_plot(f, ::Type{T}, code::Symbol = :render_error)::Union{Ok{T,PlotError},Err{T,PlotError}} where {T}
     try
-        return Ok(f())
+        return Ok{T,PlotError}(f())
     catch e
-        return Err(PlotError(code, sprint(showerror, e)))
+        return Err{T,PlotError}(PlotError(code, sprint(showerror, e)))
+    end
+end
+
+function try_plot(f, code::Symbol = :render_error)::Union{Ok{Any,PlotError},Err{Any,PlotError}}
+    try
+        return Ok{Any,PlotError}(f())
+    catch e
+        return Err{Any,PlotError}(PlotError(code, sprint(showerror, e)))
     end
 end
 
 function _render_mime(mime::MIME, x)::Union{Ok{String,PlotError},Err{String,PlotError}}
-    res = try_plot(:render_error) do
+    return try_plot(String, :render_error) do
         io = IOBuffer()
         show(io, mime, x)
         raw = take!(io)
         mime === MIME("image/png") ? base64encode(raw) : String(raw)
     end
-    return is_ok(res) ?
-        Ok{String,PlotError}(unwrap(res)::String) :
-        Err{String,PlotError}(unwrap_err(res)::PlotError)
 end
 
 """
@@ -114,16 +119,6 @@ function drain_plots!(sink::PlotSink)::Vector{PlotPayload}
 end
 
 plot_count(sink::PlotSink)::Int64 = Int64(length(sink.queue))
-
-function to_wire_dict(p::PlotPayload)::Dict{String,Any}
-    return Dict{String,Any}(
-        "id" => p.id,
-        "mime" => p.mime,
-        "data" => p.data,
-        "width" => p.width,
-        "height" => p.height,
-    )
-end
 
 """
 Return a Positron `PlotResult` wire dictionary matching `plot_comm.jl`:

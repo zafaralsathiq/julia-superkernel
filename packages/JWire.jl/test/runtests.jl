@@ -301,6 +301,15 @@ using JWire
         @test Bool(JSON3.read(replies[2].content_json).restart) === true
     end
 
+    @testset "make_header uses injected ClockCap" begin
+        hdr0 = JSON3.read(make_header("status", "s1"; msg_id = "m0", clock = SimClock(Int64(0))))
+        @test hdr0.date == "1970-01-01T00:00:00.000Z"
+        @test hdr0.msg_id == "m0"
+
+        hdr1 = JSON3.read(make_header("status", "s1"; msg_id = "m1", clock = SimClock(Int64(1_700_000_000_123))))
+        @test hdr1.date == "2023-11-14T22:13:20.123Z"
+    end
+
     @testset "single outer exception edge (WireError)" begin
         # Malformed JSON never escapes as a raw exception
         r_conn = parse_connection_json("{{{not json")

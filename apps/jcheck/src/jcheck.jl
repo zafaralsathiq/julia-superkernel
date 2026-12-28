@@ -38,6 +38,7 @@ end
 @strict_struct struct CheckOptions
     format::String
     allow_ffi::Bool
+    strict_ffi::Bool
     strict_all::Bool
     paths::Vector{String}
 end
@@ -78,6 +79,7 @@ end
 function parse_cli_args(args::Vector{String})::Union{Ok{CheckOptions,String},Err{CheckOptions,String}}
     format = "text"
     allow_ffi = false
+    strict_ffi = false
     strict_all = false
     paths = String[]
 
@@ -99,6 +101,8 @@ function parse_cli_args(args::Vector{String})::Union{Ok{CheckOptions,String},Err
             format = val
         elseif arg == "--allow-ffi"
             allow_ffi = true
+        elseif arg == "--strict-ffi"
+            strict_ffi = true
         elseif arg == "--strict-all"
             strict_all = true
         elseif startswith(arg, "-")
@@ -110,9 +114,9 @@ function parse_cli_args(args::Vector{String})::Union{Ok{CheckOptions,String},Err
     end
 
     if isempty(paths)
-        return Err{CheckOptions,String}("Usage: jcheck [--format=text|json] [--allow-ffi] [--strict-all] <path>...")
+        return Err{CheckOptions,String}("Usage: jcheck [--format=text|json] [--allow-ffi] [--strict-ffi] [--strict-all] <path>...")
     end
-    return Ok{CheckOptions,String}(CheckOptions(format, allow_ffi, strict_all, paths))
+    return Ok{CheckOptions,String}(CheckOptions(format, allow_ffi, strict_ffi, strict_all, paths))
 end
 
 function _src_str(node::JS.SyntaxNode)::String
@@ -148,6 +152,20 @@ function _is_strict_module_call(node::JS.SyntaxNode)::Bool
     return name == "strict_module" || name == "@strict_module"
 end
 
+function _is_strict_struct_call(node::JS.SyntaxNode)::Bool
+    JS.kind(node) === JS.K"macrocall" || return false
+    cs = _children(node)
+    isempty(cs) && return false
+    head = cs[1]
+    if JS.kind(head) === JS.K"."
+        hcs = _children(head)
+        length(hcs) == 2 || return false
+        head = hcs[2]
+    end
+    name = _src_str(head)
+    return name == "strict_struct" || name == "@strict_struct"
+end
+
 function _dotted_name(node::JS.SyntaxNode)::String
     k = JS.kind(node)
     if k === JS.K"Identifier"
@@ -177,6 +195,7 @@ function _walk_julia!(
     file::String,
     in_strict::Bool,
     diags::Vector{CheckDiagnostic},
+    exempt_struct::Bool = false,
 )
     k = JS.kind(node)
     line = Int64(JS.source_line(node))
@@ -208,7 +227,33 @@ function _walk_julia!(
         end
     end
 
+    if k === JS.K"::"
+        cs = _children(node)
+        if length(cs) == 2 && JS.kind(cs[1]) === JS.K"call"
+            ret_type = _dotted_name(cs[2])
+            if ret_type == "Result" || ret_type == "StrictCore.Result"
+                push!(diags, CheckDiagnostic(
+                    "untyped_result",
+                    "error",
+                    file,
+                    line,
+                    "Untyped '::$ret_type' return type (use concrete Union{Ok{T,E},Err{T,E}})",
+                ))
+            end
+        end
+    end
+
     next_strict = in_strict || _is_strict_module_call(node)
+
+    if k === JS.K"struct" && !exempt_struct
+        push!(diags, CheckDiagnostic(
+            "bare_struct",
+            next_strict ? "error" : "warning",
+            file,
+            line,
+            "Bare struct without @strict_struct",
+        ))
+    end
 
     if next_strict
         if k === JS.K"call"
@@ -238,10 +283,11 @@ function _walk_julia!(
         end
     end
 
+    child_exempt_struct = _is_strict_struct_call(node)
     cs = JS.children(node)
     if cs !== nothing
         for child in cs
-            _walk_julia!(child, file, next_strict, diags)
+            _walk_julia!(child, file, next_strict, diags, child_exempt_struct)
         end
     end
 end
@@ -286,6 +332,7 @@ function check_project_toml(
     content::String,
     file::String;
     allow_ffi::Bool = false,
+    strict_ffi::Bool = false,
 )::Vector{CheckDiagnostic}
     diags = CheckDiagnostic[]
     norm = replace(file, '\\' => '/')
@@ -337,7 +384,7 @@ function check_project_toml(
             if !allow_ffi && (endswith(dep, "_jll") || dep == "Libdl")
                 push!(diags, CheckDiagnostic(
                     "ffi_dep_disallowed",
-                    "warning",
+                    strict_ffi ? "error" : "warning",
                     file,
                     ln,
                     "FFI dependency '$dep' requires --allow-ffi (ffi.md L3)",
@@ -352,6 +399,7 @@ function check_manifest_toml(
     content::String,
     file::String;
     allow_ffi::Bool = false,
+    strict_ffi::Bool = false,
 )::Vector{CheckDiagnostic}
     diags = CheckDiagnostic[]
     allow_ffi && return diags
@@ -363,7 +411,7 @@ function check_manifest_toml(
             if endswith(dep, "_jll") || dep == "Libdl"
                 push!(diags, CheckDiagnostic(
                     "ffi_dep_disallowed",
-                    "warning",
+                    strict_ffi ? "error" : "warning",
                     file,
                     Int64(lineno),
                     "Manifest FFI dependency '$dep' requires --allow-ffi (ffi.md L3)",
@@ -412,9 +460,9 @@ function check_path(opts::CheckOptions)::Union{Ok{CheckReport,String},Err{CheckR
         content = unwrap(raw_res)::String
         base = basename(f)
         if base == "Project.toml"
-            append!(diags, check_project_toml(content, f; allow_ffi = opts.allow_ffi))
+            append!(diags, check_project_toml(content, f; allow_ffi = opts.allow_ffi, strict_ffi = opts.strict_ffi))
         elseif base == "Manifest.toml"
-            append!(diags, check_manifest_toml(content, f; allow_ffi = opts.allow_ffi))
+            append!(diags, check_manifest_toml(content, f; allow_ffi = opts.allow_ffi, strict_ffi = opts.strict_ffi))
         elseif endswith(base, ".jl")
             append!(diags, check_source(content, f; strict_all = opts.strict_all))
         end

@@ -3,7 +3,7 @@ module JInspect
 using StrictCore
 
 export InspectError, VariableSpec, VariableListSnapshot, InspectedSnapshot, UpdateSnapshot
-export InspectorState, summarize_value, collect_variables, refresh!, update!, inspect_path
+export InspectorState, summarize_value, collect_variables, refresh!, update!, resolve_path, inspect_path
 export to_wire_dict
 
 const MAX_DISPLAY_CHARS = 120
@@ -66,23 +66,31 @@ Single outer exception adapter for calling user-defined `Base.show`, `summarysiz
 and `length` on arbitrary objects in `Main`. Converts thrown exceptions into typed
 `Err(InspectError(code, msg))` values instead of silent `catch` blocks.
 """
-function try_inspect(f, code::Symbol = :inspect_error)::Result
+function try_inspect(f, ::Type{T}, code::Symbol = :inspect_error)::Union{Ok{T,InspectError},Err{T,InspectError}} where {T}
     try
-        return Ok(f())
+        return Ok{T,InspectError}(f())
     catch e
-        return Err(InspectError(code, sprint(showerror, e)))
+        return Err{T,InspectError}(InspectError(code, sprint(showerror, e)))
+    end
+end
+
+function try_inspect(f, code::Symbol = :inspect_error)::Union{Ok{Any,InspectError},Err{Any,InspectError}}
+    try
+        return Ok{Any,InspectError}(f())
+    catch e
+        return Err{Any,InspectError}(InspectError(code, sprint(showerror, e)))
     end
 end
 
 function _safe_repr(val)::String
-    res = try_inspect(:show_error) do
+    res = try_inspect(String, :show_error) do
         io = IOBuffer(; maxsize = MAX_PREVIEW_BYTES)
         ctx = IOContext(io, :limit => true, :compact => true, :displaysize => (1, MAX_DISPLAY_CHARS))
         show(ctx, val)
         replace(String(take!(io)), r"\s+" => " ")
     end
     if is_ok(res)
-        return unwrap(res)::String
+        return unwrap(res)
     end
     err_msg = unwrap_err(res).message
     short_err, _ = _truncate(replace(err_msg, r"\s+" => " "), 60)
@@ -90,14 +98,14 @@ function _safe_repr(val)::String
 end
 
 function _safe_size(val)::Int64
-    res = try_inspect(:size_error) do
+    res = try_inspect(Int64, :size_error) do
         Int64(Base.summarysize(val))
     end
-    return is_ok(res) ? unwrap(res)::Int64 : Int64(0)
+    return is_ok(res) ? unwrap(res) : Int64(0)
 end
 
 function _safe_length(val)::Int64
-    res = try_inspect(:length_error) do
+    res = try_inspect(Int64, :length_error) do
         if val isa AbstractString
             return Int64(length(val))
         elseif val isa Union{AbstractArray,Tuple,AbstractDict,AbstractSet,NamedTuple}
@@ -108,13 +116,13 @@ function _safe_length(val)::Int64
         # Live Positron reports length=1 for scalars such as Int64
         return Int64(1)
     end
-    return is_ok(res) ? unwrap(res)::Int64 : Int64(0)
+    return is_ok(res) ? unwrap(res) : Int64(0)
 end
 
 function _table_dims(val)::Union{Tuple{Int64,Int64},Nothing}
     tname = string(typeof(val))
     if occursin("DataFrame", tname) || (hasmethod(size, Tuple{typeof(val)}) && hasmethod(propertynames, Tuple{typeof(val)}) && hasmethod(names, Tuple{typeof(val)}))
-        res = try_inspect(:table_dims_error) do
+        res = try_inspect(Union{Tuple{Int64,Int64},Nothing}, :table_dims_error) do
             sz = size(val)
             sz isa Tuple{Integer,Integer} ? (Int64(sz[1]), Int64(sz[2])) : nothing
         end
@@ -214,12 +222,12 @@ function collect_variables(mod::Module = Main; updated_time::Int64 = Int64(0))::
     vars = VariableSpec[]
     for name in sort!(collect(names(mod; all = true, imported = false)))
         _should_skip(mod, name) && continue
-        res = try_inspect(:binding_error) do
+        res = try_inspect(VariableSpec, :binding_error) do
             val = getfield(mod, name)
             summarize_value(String(name), val, updated_time)
         end
         if is_ok(res)
-            push!(vars, unwrap(res)::VariableSpec)
+            push!(vars, unwrap(res))
         end
     end
     return vars
@@ -256,11 +264,14 @@ function update!(state::InspectorState, mod::Module = Main; updated_time::Int64 
     return UpdateSnapshot(assigned, VariableSpec[], removed, state.version)
 end
 
-function _resolve_path(path::Vector{String}, mod::Module)::Result
-    isempty(path) && return Err(InspectError(:empty_path, "Empty variable path"))
+function resolve_path(
+    path::Vector{String},
+    mod::Module = Main,
+)::Union{Ok{Any,InspectError},Err{Any,InspectError}}
+    isempty(path) && return Err{Any,InspectError}(InspectError(:empty_path, "Empty variable path"))
     root_sym = Symbol(path[1])
     if !isdefined(mod, root_sym)
-        return Err(InspectError(:not_found, "Variable '$(path[1])' not found"))
+        return Err{Any,InspectError}(InspectError(:not_found, "Variable '$(path[1])' not found"))
     end
     current = getfield(mod, root_sym)
     for step in path[2:end]
@@ -270,28 +281,28 @@ function _resolve_path(path::Vector{String}, mod::Module)::Result
             elseif haskey(current, Symbol(step))
                 current = current[Symbol(step)]
             else
-                return Err(InspectError(:not_found, "Key '$step' not found"))
+                return Err{Any,InspectError}(InspectError(:not_found, "Key '$step' not found"))
             end
         elseif current isa NamedTuple
             sym = Symbol(step)
-            hasproperty(current, sym) || return Err(InspectError(:not_found, "Field '$step' not found"))
+            hasproperty(current, sym) || return Err{Any,InspectError}(InspectError(:not_found, "Field '$step' not found"))
             current = getproperty(current, sym)
         elseif current isa Union{AbstractArray,Tuple}
             cleaned = (startswith(step, "[") && endswith(step, "]")) ? step[2:(end - 1)] : step
             idx = tryparse(Int, cleaned)
             (idx === nothing || idx < 1 || idx > length(current)) &&
-                return Err(InspectError(:not_found, "Index '$step' out of bounds"))
+                return Err{Any,InspectError}(InspectError(:not_found, "Index '$step' out of bounds"))
             current = current[idx]
         else
             sym = Symbol(step)
             if hasproperty(current, sym)
                 current = getproperty(current, sym)
             else
-                return Err(InspectError(:not_found, "Property '$step' not found"))
+                return Err{Any,InspectError}(InspectError(:not_found, "Property '$step' not found"))
             end
         end
     end
-    return Ok(current)
+    return Ok{Any,InspectError}(current)
 end
 
 function inspect_path(
@@ -299,9 +310,9 @@ function inspect_path(
     mod::Module = Main;
     updated_time::Int64 = Int64(0),
 )::Union{Ok{InspectedSnapshot,InspectError},Err{InspectedSnapshot,InspectError}}
-    val_res = _resolve_path(path, mod)
+    val_res = resolve_path(path, mod)
     if is_err(val_res)
-        return Err{InspectedSnapshot,InspectError}(unwrap_err(val_res)::InspectError)
+        return Err{InspectedSnapshot,InspectError}(unwrap_err(val_res))
     end
     val = unwrap(val_res)
     children = VariableSpec[]

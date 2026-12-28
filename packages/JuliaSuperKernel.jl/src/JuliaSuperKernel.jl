@@ -195,33 +195,6 @@ function _emit_variables_event!(session::SuperKernelSession, ctx::Union{CommCont
     end
 end
 
-function _resolve_value_path(mod::Module, path::Vector{String})
-    isempty(path) && return (false, nothing)
-    sym = Symbol(path[1])
-    isdefined(mod, sym) || return (false, nothing)
-    val = getfield(mod, sym)
-    for i in 2:length(path)
-        segment = path[i]
-        if startswith(segment, "[") && endswith(segment, "]")
-            idx = tryparse(Int, segment[2:(end - 1)])
-            (idx === nothing || !(val isa AbstractVector) || idx < 1 || idx > length(val)) && return (false, nothing)
-            val = val[idx]
-        else
-            fsym = Symbol(segment)
-            if val isa AbstractDict && haskey(val, segment)
-                val = val[segment]
-            elseif val isa AbstractDict && haskey(val, fsym)
-                val = val[fsym]
-            elseif hasfield(typeof(val), fsym)
-                val = getfield(val, fsym)
-            else
-                return (false, nothing)
-            end
-        end
-    end
-    return (true, val)
-end
-
 function _open_data_explorer_for_value!(
     session::SuperKernelSession,
     value,
@@ -274,12 +247,12 @@ function _handle_variables_msg!(session::SuperKernelSession, data_json::Abstract
             send_comm_error!(ctx, id, INVALID_PARAMS, "Empty path")
             return
         end
-        found, val = _resolve_value_path(session.target_module, path)
-        if !found
-            send_comm_error!(ctx, id, INVALID_PARAMS, "Variable not found: $(join(path, "."))")
+        val_res = resolve_path(path, session.target_module)
+        if is_err(val_res)
+            send_comm_error!(ctx, id, INVALID_PARAMS, unwrap_err(val_res).message)
             return
         end
-        open_res = _open_data_explorer_for_value!(session, val, path[end], ctx)
+        open_res = _open_data_explorer_for_value!(session, unwrap(val_res), path[end], ctx)
         if is_ok(open_res)
             send_comm_msg!(ctx, jsonrpc_result(id, unwrap(open_res)))
         else

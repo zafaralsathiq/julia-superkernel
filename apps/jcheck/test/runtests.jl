@@ -4,11 +4,12 @@ using jcheck
 
 @testset "jcheck" begin
     @testset "CLI parsing" begin
-        r = parse_cli_args(["--format=json", "--allow-ffi", "--strict-all", "packages/"])
+        r = parse_cli_args(["--format=json", "--allow-ffi", "--strict-ffi", "--strict-all", "packages/"])
         @test is_ok(r)
         opts = unwrap(r)
         @test opts.format == "json"
         @test opts.allow_ffi == true
+        @test opts.strict_ffi == true
         @test opts.strict_all == true
         @test opts.paths == ["packages/"]
 
@@ -53,7 +54,34 @@ using jcheck
 
         manifest = "[[deps.ZeroMQ_jll]]\nversion = \"4.3.6\"\n"
         @test any(d -> d.code == "ffi_dep_disallowed" && d.severity == "warning", check_manifest_toml(manifest, "Manifest.toml"))
-        @test isempty(check_manifest_toml(manifest, "Manifest.toml"; allow_ffi = true))
+        @test any(d -> d.code == "ffi_dep_disallowed" && d.severity == "error", check_manifest_toml(manifest, "Manifest.toml"; strict_ffi = true))
+        @test isempty(check_manifest_toml(manifest, "Manifest.toml"; allow_ffi = true, strict_ffi = true))
+
+        proj_ffi = "[deps]\nStrictCore = \"8dec87b5\"\nLibdl = \"8f399da3\"\n"
+        @test any(d -> d.code == "ffi_dep_disallowed" && d.severity == "error", check_project_toml(proj_ffi, "repo/packages/JWire.jl/Project.toml"; strict_ffi = true))
+    end
+
+    @testset "untyped_result and bare_struct rules" begin
+        d_ret = check_source("function f(x)::Result\n  return Ok(x)\nend", "a.jl")
+        @test any(d -> d.code == "untyped_result" && d.severity == "error", d_ret)
+
+        d_short = check_source("f(x)::StrictCore.Result = Ok(x)", "a.jl")
+        @test any(d -> d.code == "untyped_result" && d.severity == "error", d_short)
+
+        d_where = check_source("function f(x::T)::Result where {T}\n  return Ok(x)\nend", "a.jl")
+        @test any(d -> d.code == "untyped_result" && d.severity == "error", d_where)
+
+        d_ok_sig = check_source("function f(r::Result)::Union{Ok{Int64,String},Err{Int64,String}}\n  return Ok{Int64,String}(1)\nend", "a.jl")
+        @test isempty(d_ok_sig)
+
+        d_bare_warn = check_source("struct Plain\n  x::Int64\nend", "a.jl")
+        @test any(d -> d.code == "bare_struct" && d.severity == "warning", d_bare_warn)
+
+        d_bare_err = check_source("@strict_module module M\n  mutable struct Plain\n    x::Int64\n  end\nend", "a.jl")
+        @test any(d -> d.code == "bare_struct" && d.severity == "error", d_bare_err)
+
+        d_strict_ok = check_source("@strict_struct struct Good\n  x::Int64\nend\nStrictCore.@strict_struct struct AlsoGood\n  y::String\nend", "a.jl"; strict_all = true)
+        @test isempty(d_strict_ok)
     end
 
     @testset "JSON escaping" begin
