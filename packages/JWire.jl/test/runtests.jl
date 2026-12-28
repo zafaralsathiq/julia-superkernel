@@ -37,14 +37,43 @@ using JWire
             "{}",
             "{}",
         )
+        # Independent Python hmac.new(b"test-key", digestmod=hashlib.sha256) vector
+        expected_sig = "8c19d19338b7b1064e5c13e93aa4a680afdc424843f4d764431f370c0f216c99"
+        @test sign_frames("test-key", msg.header_json, msg.parent_header_json, msg.metadata_json, msg.content_json) == expected_sig
+        @test verify_signature("test-key", expected_sig, msg.header_json, msg.parent_header_json, msg.metadata_json, msg.content_json)
+
         frames = encode_wire_frames(msg, "test-key")
+        @test String(copy(frames[3])) == expected_sig
         decoded = decode_wire_frames(frames, "test-key")
         @test is_ok(decoded)
         @test unwrap(decoded).header_json == msg.header_json
 
-        tampered = decode_wire_frames(frames, "wrong-key")
+        # Wrong key rejected
+        wrong_key = decode_wire_frames(frames, "wrong-key")
+        @test is_err(wrong_key)
+        @test unwrap_err(wrong_key).code == :bad_signature
+
+        # Tampered content frame rejected
+        tampered_frames = deepcopy(frames)
+        tampered_frames[end] = Vector{UInt8}(codeunits("""{"tampered":true}"""))
+        tampered = decode_wire_frames(tampered_frames, "test-key")
         @test is_err(tampered)
         @test unwrap_err(tampered).code == :bad_signature
+
+        # Swapped header / parent_header rejected (order sensitivity)
+        swapped = deepcopy(frames)
+        swapped[4], swapped[5] = swapped[5], swapped[4]
+        @test is_err(decode_wire_frames(swapped, "test-key"))
+
+        # Missing delimiter & truncated frames
+        @test unwrap_err(decode_wire_frames(frames[3:end], "test-key")).code == :missing_delimiter
+        @test unwrap_err(decode_wire_frames(frames[1:5], "test-key")).code == :truncated_frame
+
+        # Empty key disables authentication
+        unsigned = encode_wire_frames(msg, "")
+        @test isempty(unsigned[3])
+        @test is_ok(decode_wire_frames(unsigned, ""))
+        @test verify_signature("", "ignored", msg.header_json, msg.parent_header_json, msg.metadata_json, msg.content_json)
     end
 
     @testset "comm_open and comm_msg parent_header correlation" begin

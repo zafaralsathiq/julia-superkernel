@@ -100,6 +100,17 @@ function sign_frames(
     return bytes2hex(SHA.digest!(ctx))
 end
 
+function _constant_time_eq(a::AbstractString, b::AbstractString)::Bool
+    ba = codeunits(a)
+    bb = codeunits(b)
+    length(ba) == length(bb) || return false
+    diff = UInt8(0)
+    @inbounds for i in eachindex(ba)
+        diff |= xor(ba[i], bb[i])
+    end
+    return diff == UInt8(0)
+end
+
 function verify_signature(
     key::AbstractString,
     sig::AbstractString,
@@ -110,7 +121,7 @@ function verify_signature(
 )::Bool
     isempty(key) && return true
     expected = sign_frames(key, header_json, parent_header_json, metadata_json, content_json)
-    return sig == expected
+    return _constant_time_eq(sig, expected)
 end
 
 function encode_wire_frames(msg::WireMessage, key::AbstractString)::Vector{Vector{UInt8}}
@@ -126,13 +137,16 @@ function encode_wire_frames(msg::WireMessage, key::AbstractString)::Vector{Vecto
     return frames
 end
 
-function decode_wire_frames(frames::Vector{Vector{UInt8}}, key::AbstractString)::Result
+function decode_wire_frames(
+    frames::Vector{Vector{UInt8}},
+    key::AbstractString,
+)::Union{Ok{WireMessage,WireError},Err{WireMessage,WireError}}
     delim_idx = findfirst(==(DELIMITER), frames)
     if delim_idx === nothing
-        return Err(WireError(:missing_delimiter, "Jupyter message missing <IDS|MSG> delimiter"))
+        return Err{WireMessage,WireError}(WireError(:missing_delimiter, "Jupyter message missing <IDS|MSG> delimiter"))
     end
     if length(frames) < delim_idx + 5
-        return Err(WireError(:truncated_frame, "Jupyter message has fewer than 5 frames after delimiter"))
+        return Err{WireMessage,WireError}(WireError(:truncated_frame, "Jupyter message has fewer than 5 frames after delimiter"))
     end
     identities = frames[1:(delim_idx - 1)]
     sig = String(copy(frames[delim_idx + 1]))
@@ -142,10 +156,10 @@ function decode_wire_frames(frames::Vector{Vector{UInt8}}, key::AbstractString):
     content_json = String(copy(frames[delim_idx + 5]))
 
     if !verify_signature(key, sig, header_json, parent_json, metadata_json, content_json)
-        return Err(WireError(:bad_signature, "HMAC-SHA256 signature mismatch"))
+        return Err{WireMessage,WireError}(WireError(:bad_signature, "HMAC-SHA256 signature mismatch"))
     end
 
-    return Ok(WireMessage(identities, header_json, parent_json, metadata_json, content_json))
+    return Ok{WireMessage,WireError}(WireMessage(identities, header_json, parent_json, metadata_json, content_json))
 end
 
 function make_header(
