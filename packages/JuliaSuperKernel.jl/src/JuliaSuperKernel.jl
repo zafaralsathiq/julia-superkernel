@@ -168,14 +168,21 @@ function _handle_variables_msg!(session::SuperKernelSession, data_json::Abstract
     end
 end
 
+function _drain_pipe!(pipe::Pipe, name::String, emit_stream::Function)
+    while !eof(pipe)
+        chunk = readavailable(pipe)
+        if !isempty(chunk)
+            emit_stream(name, String(chunk))
+        end
+    end
+end
+
 function _execute_in_module(session::SuperKernelSession, code::AbstractString, silent::Bool, emit_stream::Function)
     out_pipe = Pipe()
     err_pipe = Pipe()
-    out_buf = IOBuffer()
-    err_buf = IOBuffer()
 
-    out_reader = @async write(out_buf, out_pipe)
-    err_reader = @async write(err_buf, err_pipe)
+    out_reader = @async _drain_pipe!(out_pipe, "stdout", emit_stream)
+    err_reader = @async _drain_pipe!(err_pipe, "stderr", emit_stream)
 
     value = nothing
     status = "ok"
@@ -188,6 +195,8 @@ function _execute_in_module(session::SuperKernelSession, code::AbstractString, s
             redirect_stderr(err_pipe) do
                 parsed = Meta.parseall(String(code))
                 value = Core.eval(session.target_module, parsed)
+                flush(stdout)
+                flush(stderr)
             end
         end
     catch e
@@ -201,11 +210,6 @@ function _execute_in_module(session::SuperKernelSession, code::AbstractString, s
         wait(out_reader)
         wait(err_reader)
     end
-
-    stdout_str = String(take!(out_buf))
-    stderr_str = String(take!(err_buf))
-    !isempty(stdout_str) && emit_stream("stdout", stdout_str)
-    !isempty(stderr_str) && emit_stream("stderr", stderr_str)
 
     if !silent
         _emit_variables_event!(session)

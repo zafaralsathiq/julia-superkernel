@@ -88,4 +88,25 @@ using JuliaSuperKernel
         @test fetch(t_compute) == :compute_done
         @test done_compute[] == true
     end
+
+    @testset "live chunked stdout/stderr streaming" begin
+        mod = Module(:StreamTestMod)
+        session = SuperKernelSession(mod)
+        cbs = make_callbacks(session)
+        chunks = Tuple{String,String,Float64}[]
+        t_start = time()
+        res = cbs.on_execute(
+            "for i in 1:3; println(i); flush(stdout); sleep(0.08); end; println(stderr, \"oops\"); flush(stderr)",
+            true,
+            (name, text) -> push!(chunks, (name, text, time() - t_start)),
+        )
+        @test res.status == "ok"
+        out_chunks = filter(c -> c[1] == "stdout", chunks)
+        err_chunks = filter(c -> c[1] == "stderr", chunks)
+        @test length(out_chunks) >= 2
+        @test occursin("1\n", join([c[2] for c in out_chunks]))
+        @test occursin("3\n", join([c[2] for c in out_chunks]))
+        @test out_chunks[end][3] > out_chunks[1][3]
+        @test !isempty(err_chunks) && occursin("oops", join([c[2] for c in err_chunks]))
+    end
 end
