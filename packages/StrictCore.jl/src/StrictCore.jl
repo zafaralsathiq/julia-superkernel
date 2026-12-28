@@ -2,7 +2,9 @@ module StrictCore
 
 export Result, Ok, Err, ValidationError, is_ok, is_err, unwrap, unwrap_err, unwrap_or, map_ok, map_err, and_then
 export @strict_struct, var"@try"
-export AbstractCapability, LiveFS, SimFS, LiveEnv, SimEnv, LiveClock, SimClock
+export AbstractCapability, ClockCap, WireCap
+export LiveFS, SimFS, LiveEnv, SimEnv, LiveClock, SimClock, LiveWire, SimWire
+export now_ms, advance!, wire_send!, wire_recv!
 
 """
 Typed result container for Blood-style error handling without exception control flow.
@@ -76,9 +78,36 @@ struct SimEnv <: AbstractCapability
     vars::Dict{String,String}
 end
 
-struct LiveClock <: AbstractCapability end
-struct SimClock <: AbstractCapability
+abstract type ClockCap <: AbstractCapability end
+struct LiveClock <: ClockCap end
+mutable struct SimClock <: ClockCap
     timestamp_ms::Int64
+end
+
+now_ms(::LiveClock)::Int64 = round(Int64, time() * 1000)
+now_ms(cap::SimClock)::Int64 = cap.timestamp_ms
+function advance!(cap::SimClock, delta_ms::Int64)::Int64
+    cap.timestamp_ms += delta_ms
+    return cap.timestamp_ms
+end
+
+abstract type WireCap <: AbstractCapability end
+struct LiveWire <: WireCap end
+mutable struct SimWire <: WireCap
+    sent::Vector{String}
+    inbox::Vector{String}
+
+    SimWire(inbox::Vector{String} = String[]) = new(String[], copy(inbox))
+end
+
+function wire_send!(cap::SimWire, payload::String)::Result
+    push!(cap.sent, payload)
+    return Ok{Nothing,String}(nothing)
+end
+
+function wire_recv!(cap::SimWire)::Result
+    isempty(cap.inbox) && return Err{String,Symbol}(:empty)
+    return Ok{String,Symbol}(popfirst!(cap.inbox))
 end
 
 function _is_forbidden_field_type(typ_expr, mod::Module)::Bool

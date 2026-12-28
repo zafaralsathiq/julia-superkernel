@@ -89,11 +89,29 @@ end
         env = SimEnv(Dict("FOO" => "bar"))
         @test env isa AbstractCapability
         clk = SimClock(1234567890)
+        @test clk isa ClockCap
         @test clk isa AbstractCapability
-        @test clk.timestamp_ms == 1234567890
+        @test now_ms(clk) == 1234567890
+        @test advance!(clk, Int64(250)) == 1234568140
+        @test now_ms(clk) == 1234568140
         @test LiveFS() isa AbstractCapability
         @test LiveEnv() isa AbstractCapability
+        @test LiveClock() isa ClockCap
         @test LiveClock() isa AbstractCapability
+        @test now_ms(LiveClock()) > 0
+
+        @test LiveWire() isa WireCap
+        @test LiveWire() isa AbstractCapability
+        wire = SimWire(["hello", "world"])
+        @test wire isa WireCap
+        @test wire isa AbstractCapability
+        @test unwrap(wire_recv!(wire)) == "hello"
+        @test unwrap(wire_recv!(wire)) == "world"
+        r_empty = wire_recv!(wire)
+        @test is_err(r_empty)
+        @test unwrap_err(r_empty) == :empty
+        @test is_ok(wire_send!(wire, "ack"))
+        @test wire.sent == ["ack"]
     end
 
     @testset "@try macro" begin
