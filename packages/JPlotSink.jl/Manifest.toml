@@ -1,0 +1,20 @@
+# This file is machine-generated - editing it directly is not advised
+
+julia_version = "1.12.7"
+manifest_format = "2.0"
+project_hash = "9591c4ae011c3501bdba6c02cb9f5398957266e0"
+
+[[deps.Base64]]
+uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
+version = "1.11.0"
+
+[[deps.JPlotSink]]
+deps = ["StrictCore"]
+path = "."
+uuid = "37d55fdc-8c99-4b1c-84a1-b6d70f42ead0"
+version = "0.1.0"
+
+[[deps.StrictCore]]
+path = "../StrictCore.jl"
+uuid = "8dec87b5-f992-4bcf-a31b-618e79df176b"
+version = "0.1.0"

@@ -1,0 +1,17 @@
+name = "JPlotSink"
+uuid = "37d55fdc-8c99-4b1c-84a1-b6d70f42ead0"
+version = "0.1.0"
+authors = ["Zafar Sathiq. S <fairsciencenow@gmail.com>"]
+
+[deps]
+Base64 = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
+StrictCore = "8dec87b5-f992-4bcf-a31b-618e79df176b"
+
+[compat]
+Base64 = "1.11.0"
+
+[extras]
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Test"]

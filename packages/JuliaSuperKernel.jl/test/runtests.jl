@@ -127,4 +127,137 @@ using JuliaSuperKernel
         @test out_chunks[end][3] > out_chunks[1][3]
         @test !isempty(err_chunks) && occursin("oops", join([c[2] for c in err_chunks]))
     end
+
+    @testset "positron.dataExplorer wiring + safe invokelatest show" begin
+        mod = Module(:Phase2Mod)
+        Core.eval(mod, :(tbl = (a = [3, 1, 2], b = ["c", "a", "b"])))
+        session = SuperKernelSession(mod)
+        cbs = make_callbacks(session)
+        published = WireMessage[]
+        comm_targets = Dict{String,String}()
+        ecount = Ref(0)
+
+        open_de = WireMessage(
+            Vector{UInt8}[],
+            """{"msg_id":"de-open","msg_type":"comm_open","session":"s1"}""",
+            "{}",
+            "{}",
+            """{"comm_id":"de-1","target_name":"positron.dataExplorer","data":{"params":{"variable_path":["tbl"],"title":"tbl"}}}""",
+        )
+        @test is_ok(dispatch_shell_message!(open_de, "s1", ecount, comm_targets, cbs, _ -> nothing, m -> push!(published, m)))
+        @test haskey(session.data_explorers, "de-1")
+
+        req_state = WireMessage(
+            Vector{UInt8}[],
+            """{"msg_id":"de-state","msg_type":"comm_msg","session":"s1"}""",
+            "{}",
+            "{}",
+            """{"comm_id":"de-1","data":{"jsonrpc":"2.0","id":"1","method":"get_state","params":{}}}""",
+        )
+        @test is_ok(dispatch_shell_message!(req_state, "s1", ecount, comm_targets, cbs, _ -> nothing, m -> push!(published, m)))
+        @test any(m -> occursin("\"supported_features\"", m.content_json) && occursin("\"num_rows\":3", m.content_json), published)
+
+        req_vals = WireMessage(
+            Vector{UInt8}[],
+            """{"msg_id":"de-vals","msg_type":"comm_msg","session":"s1"}""",
+            "{}",
+            "{}",
+            """{"comm_id":"de-1","data":{"jsonrpc":"2.0","id":"2","method":"get_data_values","params":{"columns":[{"column_index":0,"spec":{"first_index":0,"last_index":1}}]}}}""",
+        )
+        @test is_ok(dispatch_shell_message!(req_vals, "s1", ecount, comm_targets, cbs, _ -> nothing, m -> push!(published, m)))
+        @test any(m -> occursin("\"3\",\"1\"", m.content_json), published)
+
+        # Tidier RowFilter JSON + FilterResult response shape
+        req_filter = WireMessage(
+            Vector{UInt8}[],
+            """{"msg_id":"de-flt","msg_type":"comm_msg","session":"s1"}""",
+            "{}",
+            "{}",
+            """{"comm_id":"de-1","data":{"jsonrpc":"2.0","id":"3","method":"set_row_filters","params":{"filters":[{"filter_type":"compare","column_schema":{"column_index":0},"params":{"op":">=","value":"2"}}]}}}""",
+        )
+        @test is_ok(dispatch_shell_message!(req_filter, "s1", ecount, comm_targets, cbs, _ -> nothing, m -> push!(published, m)))
+        @test any(m -> occursin("\"selected_num_rows\":2", m.content_json) && occursin("\"had_errors\":null", m.content_json), published)
+
+        # search_schema, get_schema (column_indices), get_row_labels, export_data_selection
+        req_search = WireMessage(
+            Vector{UInt8}[],
+            """{"msg_id":"de-srch","msg_type":"comm_msg","session":"s1"}""",
+            "{}",
+            "{}",
+            """{"comm_id":"de-1","data":{"jsonrpc":"2.0","id":"4","method":"search_schema","params":{"filters":[{"filter_type":"text_search","params":{"term":"b","case_sensitive":false}}],"sort_order":"original"}}}""",
+        )
+        @test is_ok(dispatch_shell_message!(req_search, "s1", ecount, comm_targets, cbs, _ -> nothing, m -> push!(published, m)))
+        @test any(m -> occursin("\"matches\":[1]", m.content_json), published)
+
+        req_exp = WireMessage(
+            Vector{UInt8}[],
+            """{"msg_id":"de-exp","msg_type":"comm_msg","session":"s1"}""",
+            "{}",
+            "{}",
+            """{"comm_id":"de-1","data":{"jsonrpc":"2.0","id":"5","method":"export_data_selection","params":{"format":"csv"}}}""",
+        )
+        @test is_ok(dispatch_shell_message!(req_exp, "s1", ecount, comm_targets, cbs, _ -> nothing, m -> push!(published, m)))
+        @test any(m -> occursin("\"format\":\"csv\"", m.content_json) && occursin("3,c", m.content_json), published)
+
+        # Variables "view" opens a kernel-initiated positron.dataExplorer comm and returns comm_id
+        open_vars = WireMessage(
+            Vector{UInt8}[],
+            """{"msg_id":"vars-open-de","msg_type":"comm_open","session":"s1"}""",
+            "{}",
+            "{}",
+            """{"comm_id":"vars-de","target_name":"positron.variables","data":{}}""",
+        )
+        @test is_ok(dispatch_shell_message!(open_vars, "s1", ecount, comm_targets, cbs, _ -> nothing, m -> push!(published, m)))
+        req_view = WireMessage(
+            Vector{UInt8}[],
+            """{"msg_id":"vars-view","msg_type":"comm_msg","session":"s1"}""",
+            "{}",
+            "{}",
+            """{"comm_id":"vars-de","data":{"jsonrpc":"2.0","id":"6","method":"view","params":{"path":["tbl"]}}}""",
+        )
+        @test is_ok(dispatch_shell_message!(req_view, "s1", ecount, comm_targets, cbs, _ -> nothing, m -> push!(published, m)))
+        @test any(m -> occursin("\"target_name\":\"positron.dataExplorer\"", m.content_json) && occursin("\"comm_id\":\"de-2\"", m.content_json), published)
+        @test any(m -> occursin("\"result\":\"de-2\"", m.content_json), published)
+
+        # Kernel-initiated positron.plot comm + get_intrinsic_size + render (base64 PlotResult)
+        cbs.on_execute("struct TestSvgPlot end", false, (_, _) -> nothing)
+        cbs.on_execute("Base.show(io::IO, ::MIME\"image/svg+xml\", ::TestSvgPlot) = print(io, \"<svg/>\")", false, (_, _) -> nothing)
+        exec_plot = WireMessage(
+            Vector{UInt8}[],
+            """{"msg_id":"exec-plot","msg_type":"execute_request","session":"s1"}""",
+            "{}",
+            "{}",
+            """{"code":"TestSvgPlot()","silent":false}""",
+        )
+        @test is_ok(dispatch_shell_message!(exec_plot, "s1", ecount, comm_targets, cbs, _ -> nothing, m -> push!(published, m)))
+        @test haskey(session.plot_comms, "plot-1")
+        @test any(m -> occursin("\"target_name\":\"positron.plot\"", m.content_json) && occursin("\"comm_id\":\"plot-1\"", m.content_json), published)
+
+        req_size = WireMessage(
+            Vector{UInt8}[],
+            """{"msg_id":"plot-sz","msg_type":"comm_msg","session":"s1"}""",
+            "{}",
+            "{}",
+            """{"comm_id":"plot-1","data":{"jsonrpc":"2.0","id":"7","method":"get_intrinsic_size","params":{}}}""",
+        )
+        @test is_ok(dispatch_shell_message!(req_size, "s1", ecount, comm_targets, cbs, _ -> nothing, m -> push!(published, m)))
+        @test any(m -> occursin("\"id\":\"7\"", m.content_json) && occursin("\"result\":null", m.content_json), published)
+
+        req_render = WireMessage(
+            Vector{UInt8}[],
+            """{"msg_id":"plot-rnd","msg_type":"comm_msg","session":"s1"}""",
+            "{}",
+            "{}",
+            """{"comm_id":"plot-1","data":{"jsonrpc":"2.0","id":"8","method":"render","params":{"format":"svg","pixel_ratio":1.0}}}""",
+        )
+        @test is_ok(dispatch_shell_message!(req_render, "s1", ecount, comm_targets, cbs, _ -> nothing, m -> push!(published, m)))
+        @test any(m -> occursin("\"mime_type\":\"image/svg+xml\"", m.content_json) && occursin("PHN2Zy8+", m.content_json), published)
+
+        # Hostile Base.show defined in same session uses invokelatest and never crashes
+        cbs.on_execute("struct BoomShow end", true, (_, _) -> nothing)
+        cbs.on_execute("Base.show(::IO, ::BoomShow) = error(\"boom\")", true, (_, _) -> nothing)
+        r_boom = cbs.on_execute("BoomShow()", true, (_, _) -> nothing)
+        @test r_boom.status == "ok"
+        @test occursin("Error showing value of type", r_boom.result_text)
+    end
 end

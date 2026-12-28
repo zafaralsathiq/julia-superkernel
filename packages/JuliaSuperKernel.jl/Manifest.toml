@@ -2,11 +2,25 @@
 
 julia_version = "1.12.7"
 manifest_format = "2.0"
-project_hash = "239532ad1f815bb809dda0c383a7febd03884683"
+project_hash = "5406e3996eac7c5216ca81ce2496129036636d80"
 
 [[deps.Artifacts]]
 uuid = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
 version = "1.11.0"
+
+[[deps.Base64]]
+uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
+version = "1.11.0"
+
+[[deps.DataAPI]]
+git-tree-sha1 = "abe83f3a2f1b857aac70ef8b269080af17764bbe"
+uuid = "9a962f9c-6df0-11e9-0e5d-c546b8b5ee8a"
+version = "1.16.0"
+
+[[deps.DataValueInterfaces]]
+git-tree-sha1 = "bfc1187b79289637fa0ef6d4436ebdfe6905cbd6"
+uuid = "e2d170a0-9d28-54be-80f0-106bbe20a464"
+version = "1.0.0"
 
 [[deps.Dates]]
 deps = ["Printf"]
@@ -16,6 +30,11 @@ version = "1.11.0"
 [[deps.FileWatching]]
 uuid = "7b1f6079-737a-58dc-b8bc-7a2ca5c1b5ee"
 version = "1.11.0"
+
+[[deps.IteratorInterfaceExtensions]]
+git-tree-sha1 = "a3f24677c21f5bbe9d2a714f95dcd58337fb2856"
+uuid = "82899510-4779-5014-852e-03e436cf321d"
+version = "1.0.0"
 
 [[deps.JInspect]]
 deps = ["StrictCore"]
@@ -29,6 +48,12 @@ git-tree-sha1 = "7204148362dafe5fe6a273f855b8ccbe4df8173e"
 uuid = "692b3bcd-3c85-4b1f-b108-f13ce0eb3210"
 version = "1.8.0"
 
+[[deps.JPlotSink]]
+deps = ["Base64", "StrictCore"]
+path = "../JPlotSink.jl"
+uuid = "37d55fdc-8c99-4b1c-84a1-b6d70f42ead0"
+version = "0.1.0"
+
 [[deps.JSON3]]
 deps = ["Dates", "Mmap", "Parsers", "PrecompileTools", "StructTypes", "UUIDs"]
 git-tree-sha1 = "34a52631602d7233eb1dca1a358ae82b656f9f2a"
@@ -41,6 +66,12 @@ version = "1.14.4"
     [deps.JSON3.weakdeps]
     ArrowTypes = "31f734f8-188a-4ce0-8406-c8a06bd891cd"
 
+[[deps.JTableView]]
+deps = ["StrictCore", "Tables"]
+path = "../JTableView.jl"
+uuid = "f519d68c-aa37-43a0-b4ca-351727f6dc14"
+version = "0.1.0"
+
 [[deps.JWire]]
 deps = ["Dates", "JSON3", "SHA", "StrictCore", "UUIDs", "ZMQ"]
 path = "../JWire.jl"
@@ -48,7 +79,7 @@ uuid = "17083278-973a-40bb-93d5-6e2de9e45ae7"
 version = "0.1.0"
 
 [[deps.JuliaSuperKernel]]
-deps = ["JInspect", "JWire", "StrictCore"]
+deps = ["JInspect", "JTableView", "JWire", "StrictCore"]
 path = "."
 uuid = "40d450ee-e238-4432-bb9f-73e0a589cc34"
 version = "0.1.0"
@@ -60,6 +91,11 @@ version = "1.11.0"
 [[deps.Mmap]]
 uuid = "a63ad114-7e13-5084-954f-fe012c677804"
 version = "1.11.0"
+
+[[deps.OrderedCollections]]
+git-tree-sha1 = "b079a6affebde167dad8ffe0d670b53917fbcb68"
+uuid = "bac558e1-5e72-5ebc-8fee-abe8a469f55d"
+version = "2.0.3"
 
 [[deps.Parsers]]
 deps = ["Dates", "PrecompileTools", "UUIDs"]
@@ -112,6 +148,18 @@ version = "1.11.1"
 deps = ["Dates"]
 uuid = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 version = "1.0.3"
+
+[[deps.TableTraits]]
+deps = ["IteratorInterfaceExtensions"]
+git-tree-sha1 = "c06b2f539df1c6efa794486abfb6ed2022561a39"
+uuid = "3783bdb8-4a98-5b6b-af9a-565f29a5fe9c"
+version = "1.0.1"
+
+[[deps.Tables]]
+deps = ["DataAPI", "DataValueInterfaces", "IteratorInterfaceExtensions", "OrderedCollections", "TableTraits"]
+git-tree-sha1 = "a94d9bdda1b7bed0046cea645639ab3f62196fac"
+uuid = "bd369af6-aec1-5ad0-b16a-f7cc5008161c"
+version = "1.14.0"
 
 [[deps.UUIDs]]
 deps = ["Random", "SHA"]

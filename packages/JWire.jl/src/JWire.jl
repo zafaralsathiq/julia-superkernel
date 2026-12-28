@@ -12,7 +12,7 @@ export register_comm_target!, route_comm_open!, route_comm_msg!, route_comm_clos
 export try_wire, parse_connection_json, parse_connection_file
 export sign_frames, verify_signature, encode_wire_frames, decode_wire_frames
 export make_header, jsonrpc_result, jsonrpc_error, jsonrpc_notification, parse_jsonrpc_frame
-export send_comm_msg!, send_comm_event!, send_comm_error!, with_busy_idle, dispatch_shell_message!, dispatch_control_message!
+export send_comm_open!, send_comm_msg!, send_comm_event!, send_comm_error!, with_busy_idle, dispatch_shell_message!, dispatch_control_message!
 export run_kernel
 
 const DELIMITER = Vector{UInt8}(codeunits("<IDS|MSG>"))
@@ -247,6 +247,30 @@ struct CommContext
     parent_header_json::String
     session::String
     publish_fn::Function
+end
+
+function send_comm_open!(
+    publish_fn::Function,
+    session::AbstractString,
+    parent_header_json::AbstractString,
+    target_name::AbstractString,
+    comm_id::AbstractString,
+    data_json::AbstractString = "{}",
+)::Union{Ok{Nothing,WireError},Err{Nothing,WireError}}
+    res = try_wire(:comm_open_error) do
+        header = make_header("comm_open", session)
+        parsed = JSON3.read(data_json)
+        content = JSON3.write(Dict(
+            "comm_id" => String(comm_id),
+            "target_name" => String(target_name),
+            "data" => parsed,
+        ))
+        topic = Vector{UInt8}(codeunits("comm_open"))
+        out = WireMessage([topic], header, String(parent_header_json), "{}", content)
+        publish_fn(out)
+        nothing
+    end
+    return is_ok(res) ? Ok{Nothing,WireError}(nothing) : Err{Nothing,WireError}(unwrap_err(res)::WireError)
 end
 
 function send_comm_msg!(ctx::CommContext, data_json::AbstractString)::Result

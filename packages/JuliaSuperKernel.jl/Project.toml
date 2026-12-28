@@ -5,6 +5,8 @@ authors = ["Zafar Sathiq. S <fairsciencenow@gmail.com>"]
 
 [deps]
 JInspect = "103c004b-c514-4ae9-9462-3392e760234f"
+JPlotSink = "37d55fdc-8c99-4b1c-84a1-b6d70f42ead0"
+JTableView = "f519d68c-aa37-43a0-b4ca-351727f6dc14"
 JWire = "17083278-973a-40bb-93d5-6e2de9e45ae7"
 StrictCore = "8dec87b5-f992-4bcf-a31b-618e79df176b"
 
