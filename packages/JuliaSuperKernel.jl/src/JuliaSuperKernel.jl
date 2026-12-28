@@ -1,6 +1,8 @@
 module JuliaSuperKernel
 
+using JDap
 using JInspect
+using JLiveLSP
 using JPlotSink
 using JTableView
 using JWire
@@ -9,6 +11,7 @@ using StrictCore
 export SuperKernelConfig, SuperKernelSession
 export parse_cli_args, check_code_complete, check_code_complete_with_indent, make_callbacks, run_superkernel
 export threadpool_status, spawn_interactive, spawn_compute
+export live_completions, live_diagnostics
 
 const VARIABLES_TARGET = "positron.variables"
 const DATA_EXPLORER_TARGET = "positron.dataExplorer"
@@ -37,6 +40,7 @@ mutable struct SuperKernelSession
     plot_session::String
     last_publish::Union{Function,Nothing}
     last_session::String
+    dap::DapSession
     target_module::Module
 
     SuperKernelSession(target_module::Module = Main) =
@@ -49,6 +53,7 @@ mutable struct SuperKernelSession
             Dict{String,PlotPayload}(),
             "", nothing, "",
             nothing, "",
+            DapSession(),
             target_module,
         )
 end
@@ -176,6 +181,26 @@ Spawn heavy user compute work on the `:default` threadpool so interactive tasks 
 """
 function spawn_compute(f::Function)::Task
     return Threads.@spawn :default f()
+end
+
+"""
+Return live `Main` symbol and `Tables.jl` column completions for `prefix`.
+"""
+function live_completions(
+    session::SuperKernelSession,
+    prefix::AbstractString = "",
+)::Vector{CompletionItem}
+    return complete_symbols(session.target_module, prefix)
+end
+
+"""
+Run keystroke `Base.JuliaSyntax` + `jcheck` AST diagnostics on `code`.
+"""
+function live_diagnostics(
+    code::AbstractString;
+    strict_all::Bool = false,
+)::Vector{LiveDiagnostic}
+    return check_keystroke(code; strict_all = strict_all)
 end
 
 function _emit_variables_event!(session::SuperKernelSession, ctx::Union{CommContext,Nothing} = nothing)

@@ -2,7 +2,7 @@
 
 julia_version = "1.12.7"
 manifest_format = "2.0"
-project_hash = "5406e3996eac7c5216ca81ce2496129036636d80"
+project_hash = "0e847c93abcdf211e2a4999234f188710915a843"
 
 [[deps.Artifacts]]
 uuid = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
@@ -36,6 +36,12 @@ git-tree-sha1 = "a3f24677c21f5bbe9d2a714f95dcd58337fb2856"
 uuid = "82899510-4779-5014-852e-03e436cf321d"
 version = "1.0.0"
 
+[[deps.JDap]]
+deps = ["StrictCore"]
+path = "/home/dev/code/julia-ide/julia-superkernel/packages/JDap.jl"
+uuid = "f1a2b3c4-5d6e-4f70-8a9b-0c1d2e3f4a5b"
+version = "0.1.0"
+
 [[deps.JInspect]]
 deps = ["StrictCore"]
 path = "../JInspect.jl"
@@ -47,6 +53,12 @@ deps = ["Artifacts", "Preferences"]
 git-tree-sha1 = "7204148362dafe5fe6a273f855b8ccbe4df8173e"
 uuid = "692b3bcd-3c85-4b1f-b108-f13ce0eb3210"
 version = "1.8.0"
+
+[[deps.JLiveLSP]]
+deps = ["StrictCore", "Tables"]
+path = "/home/dev/code/julia-ide/julia-superkernel/packages/JLiveLSP.jl"
+uuid = "b8e4c1a2-6f3d-4c8b-9a21-5d7e8f9a0b1c"
+version = "0.1.0"
 
 [[deps.JPlotSink]]
 deps = ["Base64", "StrictCore"]
@@ -79,7 +91,7 @@ uuid = "17083278-973a-40bb-93d5-6e2de9e45ae7"
 version = "0.1.0"
 
 [[deps.JuliaSuperKernel]]
-deps = ["JInspect", "JTableView", "JWire", "StrictCore"]
+deps = ["JInspect", "JLiveLSP", "JPlotSink", "JTableView", "JWire", "StrictCore"]
 path = "."
 uuid = "40d450ee-e238-4432-bb9f-73e0a589cc34"
 version = "0.1.0"

@@ -260,4 +260,22 @@ using JuliaSuperKernel
         @test r_boom.status == "ok"
         @test occursin("Error showing value of type", r_boom.result_text)
     end
+
+    @testset "Phase 4 JLiveLSP + JDap integration" begin
+        mod = Module(:Phase4Mod)
+        Core.eval(mod, :(df_sales = (amount = [10, 20], region = ["east", "west"])))
+        session = SuperKernelSession(mod)
+
+        items = live_completions(session, "df_sales.am")
+        @test [i.label for i in items] == ["amount"]
+        @test items[1].kind == "column"
+
+        diags = live_diagnostics("function bad()::Result\n  return Ok(1)\nend")
+        @test any(d -> d.code == "untyped_result" && d.severity == "error", diags)
+
+        bps = JuliaSuperKernel.JDap.set_breakpoints!(session.dap, "/tmp/app.jl", Int64[12, 30])
+        @test is_ok(bps)
+        @test length(JuliaSuperKernel.JDap.list_breakpoints(session.dap, "/tmp/app.jl")) == 2
+        @test JuliaSuperKernel.JDap.clear_breakpoints!(session.dap, "/tmp/app.jl") == 2
+    end
 end
