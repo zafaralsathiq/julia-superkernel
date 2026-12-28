@@ -300,4 +300,36 @@ using JWire
         @test String(JSON3.read(replies[2].header_json).msg_type) == "shutdown_reply"
         @test Bool(JSON3.read(replies[2].content_json).restart) === true
     end
+
+    @testset "single outer exception edge (WireError)" begin
+        # Malformed JSON never escapes as a raw exception
+        r_conn = parse_connection_json("{{{not json")
+        @test r_conn isa Err{ConnectionInfo,WireError}
+        @test unwrap_err(r_conn).code == :invalid_connection
+
+        r_rpc = parse_jsonrpc_frame("[1, 2, 3")
+        @test is_err(r_rpc)
+        @test unwrap_err(r_rpc).code == :invalid_jsonrpc
+
+        cbs = KernelCallbacks((args...) -> (status="ok", result_text="", error_name="", error_value="", traceback=String[]), _ -> "complete", (args...) -> nothing, (args...) -> nothing, _ -> nothing, "b", "1.12.7")
+        bad_header = WireMessage(Vector{UInt8}[], "{broken", "{}", "{}", "{}")
+        r_disp = dispatch_shell_message!(bad_header, "s1", Ref(0), Dict{String,String}(), cbs, _ -> nothing, _ -> nothing)
+        @test r_disp isa Err{Bool,WireError}
+        @test unwrap_err(r_disp).code == :dispatch_error
+
+        # Closed/terminated socket errors map specifically to :socket_closed
+        r_closed = try_wire(:zmq_runtime_error) do
+            error("Context was terminated (ETERM)")
+        end
+        @test is_err(r_closed)
+        @test unwrap_err(r_closed).code == :socket_closed
+
+        # Non-socket error preserves supplied code
+        r_other = try_wire(:io_error) do
+            error("disk full")
+        end
+        @test is_err(r_other)
+        @test unwrap_err(r_other).code == :io_error
+        @test occursin("disk full", unwrap_err(r_other).message)
+    end
 end

@@ -43,15 +43,29 @@ end
     content_json::String
 end
 
+function _classify_wire_error(e, default_code::Symbol)::WireError
+    msg = sprint(showerror, e)
+    lower = lowercase(msg)
+    if occursin("socket operation on non-socket", lower) ||
+       occursin("eterm", lower) ||
+       occursin("context was terminated", lower) ||
+       occursin("socket closed", lower) ||
+       occursin("stateerror", lowercase(string(typeof(e))))
+        return WireError(:socket_closed, msg)
+    end
+    return WireError(default_code, msg)
+end
+
 """
 Single outer exception adapter for external throwing libraries (`ZMQ`, `JSON3`, file I/O).
-Converts thrown exceptions into typed `Result{Any, WireError}` values.
+Converts thrown exceptions into typed `Err(WireError)` values, classifying closed/terminated
+sockets specifically as `:socket_closed`.
 """
 function try_wire(f, code::Symbol = :io_error)::Result
     try
         return Ok(f())
     catch e
-        return Err(WireError(code, sprint(showerror, e)))
+        return Err(_classify_wire_error(e, code))
     end
 end
 
@@ -59,8 +73,10 @@ function endpoint(conn::ConnectionInfo, port::Int64)::String
     return "$(conn.transport)://$(conn.ip):$(port)"
 end
 
-function parse_connection_json(raw::AbstractString)::Result
-    return try_wire(:invalid_connection) do
+function parse_connection_json(
+    raw::AbstractString,
+)::Union{Ok{ConnectionInfo,WireError},Err{ConnectionInfo,WireError}}
+    res = try_wire(:invalid_connection) do
         obj = JSON3.read(raw)
         ConnectionInfo(
             String(obj.ip),
@@ -74,14 +90,21 @@ function parse_connection_json(raw::AbstractString)::Result
             Int64(obj.hb_port),
         )
     end
+    return is_ok(res) ?
+        Ok{ConnectionInfo,WireError}(unwrap(res)::ConnectionInfo) :
+        Err{ConnectionInfo,WireError}(unwrap_err(res)::WireError)
 end
 
-function parse_connection_file(path::AbstractString)::Result
+function parse_connection_file(
+    path::AbstractString,
+)::Union{Ok{ConnectionInfo,WireError},Err{ConnectionInfo,WireError}}
     read_res = try_wire(:connection_file_read) do
         read(path, String)
     end
-    is_err(read_res) && return read_res
-    return parse_connection_json(unwrap(read_res))
+    if is_err(read_res)
+        return Err{ConnectionInfo,WireError}(unwrap_err(read_res)::WireError)
+    end
+    return parse_connection_json(unwrap(read_res)::String)
 end
 
 function sign_frames(
