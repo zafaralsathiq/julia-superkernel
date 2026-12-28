@@ -102,10 +102,28 @@ function _safe_length(val)::Int64
             return Int64(length(val))
         elseif val isa Union{AbstractArray,Tuple,AbstractDict,AbstractSet,NamedTuple}
             return Int64(length(val))
+        elseif val === nothing || val === missing
+            return Int64(0)
         end
-        return Int64(0)
+        # Live Positron reports length=1 for scalars such as Int64
+        return Int64(1)
     end
     return is_ok(res) ? unwrap(res)::Int64 : Int64(0)
+end
+
+function _table_dims(val)::Union{Tuple{Int64,Int64},Nothing}
+    tname = string(typeof(val))
+    if occursin("DataFrame", tname) || (hasmethod(size, Tuple{typeof(val)}) && hasmethod(propertynames, Tuple{typeof(val)}) && hasmethod(names, Tuple{typeof(val)}))
+        res = try_inspect(:table_dims_error) do
+            sz = size(val)
+            sz isa Tuple{Integer,Integer} ? (Int64(sz[1]), Int64(sz[2])) : nothing
+        end
+        if is_ok(res)
+            dims = unwrap(res)
+            dims !== nothing && return dims
+        end
+    end
+    return nothing
 end
 
 function _classify_kind(val)::String
@@ -127,11 +145,9 @@ function _classify_kind(val)::String
         return "map"
     elseif val isa Union{AbstractArray,Tuple,AbstractSet,NamedTuple}
         return "collection"
+    elseif _table_dims(val) !== nothing
+        return "table"
     else
-        # Tables.jl-compatible heuristic without depending on Tables.jl in Phase 1
-        if hasmethod(propertynames, Tuple{typeof(val)}) && occursin("DataFrame", string(typeof(val)))
-            return "table"
-        end
         return "other"
     end
 end
@@ -144,9 +160,28 @@ function _has_children(val)::Bool
 end
 
 function summarize_value(name::AbstractString, val, updated_time::Int64 = Int64(0))::VariableSpec
+    t = string(typeof(val))
+    dims = (val isa Union{AbstractArray,Tuple,AbstractDict,AbstractSet,NamedTuple,Number,Bool,AbstractString,Symbol,Char,Nothing,Missing,Function,Module,Type}) ? nothing : _table_dims(val)
+    if dims !== nothing
+        nrows, ncols = dims
+        disp_val, is_trunc = _truncate("[$(nrows) rows x $(ncols) columns] $(t)")
+        return VariableSpec(
+            String(name),
+            String(name),
+            disp_val,
+            "$(t) [$(nrows) x $(ncols)]",
+            t,
+            _safe_size(val),
+            "table",
+            nrows,
+            true,
+            true,
+            is_trunc,
+            updated_time,
+        )
+    end
     raw_val = _safe_repr(val)
     disp_val, is_trunc = _truncate(raw_val)
-    t = string(typeof(val))
     kind = _classify_kind(val)
     return VariableSpec(
         String(name),
@@ -158,7 +193,7 @@ function summarize_value(name::AbstractString, val, updated_time::Int64 = Int64(
         kind,
         _safe_length(val),
         _has_children(val),
-        kind == "table",
+        false,
         is_trunc,
         updated_time,
     )

@@ -123,4 +123,41 @@ using JInspect
         @test is_ok(r_box)
         @test [c.display_name for c in unwrap(r_box).children] == ["alpha", "beta"]
     end
+
+    @testset "golden Positron fixtures contract" begin
+        fixtures_dir = joinpath(@__DIR__, "..", "..", "..", "fixtures", "positron")
+        scalar_fixture = read(joinpath(fixtures_dir, "variables.update.scalar.json"), String)
+        table_fixture = read(joinpath(fixtures_dir, "variables.update.dataframe.json"), String)
+
+        # Scalar x = 42 matches live fixture (length == 1, size == 8, kind == "number")
+        spec_x = summarize_value("x", Int64(42), Int64(1798445138099))
+        dx = to_wire_dict(spec_x)
+        @test dx["length"] == 1
+        @test dx["size"] == 8
+        @test dx["kind"] == "number"
+        @test dx["has_children"] == false
+        @test dx["has_viewer"] == false
+        @test occursin("\"length\":1", scalar_fixture)
+        @test occursin("\"display_type\":\"Int64\"", scalar_fixture)
+
+        # Mock DataFrame-shaped table matches live fixture format
+        struct FakeDataFrame
+            nrows::Int64
+            ncols::Int64
+        end
+        Base.size(d::FakeDataFrame) = (d.nrows, d.ncols)
+        Base.names(::FakeDataFrame) = ["a", "b"]
+
+        spec_df = summarize_value("df", FakeDataFrame(5, 2), Int64(1798445179670))
+        ddf = to_wire_dict(spec_df)
+        @test ddf["kind"] == "table"
+        @test ddf["length"] == 5
+        @test ddf["has_children"] == true
+        @test ddf["has_viewer"] == true
+        @test ddf["display_type"] == "FakeDataFrame [5 x 2]"
+        @test ddf["display_value"] == "[5 rows x 2 columns] FakeDataFrame"
+        @test occursin("\"kind\":\"table\"", table_fixture)
+        @test occursin("\"has_viewer\":true", table_fixture)
+        @test occursin("\"display_value\":\"[5 rows x 2 columns] DataFrame\"", table_fixture)
+    end
 end
