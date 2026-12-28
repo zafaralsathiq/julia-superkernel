@@ -177,4 +177,51 @@ using JWire
         res2 = dispatch_shell_message!(shutdown_msg, "s1", ecount, Dict{String,String}(), callbacks, m -> push!(replies, m), m -> push!(published, m))
         @test is_ok(res2) && unwrap(res2) === true
     end
+
+    @testset "guaranteed busy -> idle lifecycle" begin
+        status_events(msgs) = [
+            (
+                state = String(JSON3.read(m.content_json).execution_state),
+                parent = String(JSON3.read(m.parent_header_json).msg_id),
+            )
+            for m in msgs if String(JSON3.read(m.header_json).msg_type) == "status"
+        ]
+
+        # Even when handler returns Err, busy and idle emit in exact order
+        published_err_val = WireMessage[]
+        ret = with_busy_idle(m -> push!(published_err_val, m), "s1", """{"msg_id":"err-val-1"}""") do
+            Err{Bool,WireError}(WireError(:boom, "failed"))
+        end
+        @test is_err(ret)
+        @test status_events(published_err_val) == [
+            (state = "busy", parent = "err-val-1"),
+            (state = "idle", parent = "err-val-1"),
+        ]
+
+        # When callback throws inside dispatch_shell_message!, typed Err returns AND idle emits
+        published_throw = WireMessage[]
+        throwing_cbs = KernelCallbacks(
+            (args...) -> error("boom inside execute"),
+            code -> "complete",
+            (args...) -> nothing,
+            (args...) -> nothing,
+            (args...) -> nothing,
+            "banner",
+            "1.12.7",
+        )
+        exec_msg = WireMessage(
+            Vector{UInt8}[],
+            """{"msg_id":"boom-1","msg_type":"execute_request","session":"s1"}""",
+            "{}",
+            "{}",
+            """{"code":"1+1","silent":false}""",
+        )
+        res = dispatch_shell_message!(exec_msg, "s1", Ref(0), Dict{String,String}(), throwing_cbs, _ -> nothing, m -> push!(published_throw, m))
+        @test is_err(res)
+        @test res isa Err{Bool,WireError}
+        @test status_events(published_throw) == [
+            (state = "busy", parent = "boom-1"),
+            (state = "idle", parent = "boom-1"),
+        ]
+    end
 end

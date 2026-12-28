@@ -11,7 +11,7 @@ export WireError, ConnectionInfo, WireMessage, CommContext, KernelCallbacks
 export try_wire, parse_connection_json, parse_connection_file
 export sign_frames, verify_signature, encode_wire_frames, decode_wire_frames
 export make_header, jsonrpc_result, jsonrpc_error, jsonrpc_notification, parse_jsonrpc_frame
-export send_comm_msg!, send_comm_event!, send_comm_error!, dispatch_shell_message!
+export send_comm_msg!, send_comm_event!, send_comm_error!, with_busy_idle, dispatch_shell_message!
 export run_kernel
 
 const DELIMITER = Vector{UInt8}(codeunits("<IDS|MSG>"))
@@ -269,8 +269,26 @@ function _emit_stream(publish_fn::Function, session::String, parent_header_json:
 end
 
 """
+Guarantees `status: busy` is emitted before `f()` and `status: idle` is emitted
+after `f()` completes, even when `f()` returns an `Err` or throws.
+"""
+function with_busy_idle(
+    f::Function,
+    publish_fn::Function,
+    session::String,
+    parent_header_json::String,
+)
+    _emit_status(publish_fn, session, parent_header_json, "busy")
+    try
+        return f()
+    finally
+        _emit_status(publish_fn, session, parent_header_json, "idle")
+    end
+end
+
+"""
 Pure message dispatcher used by both the live ZeroMQ loop and offline unit tests.
-Returns `should_shutdown::Bool`.
+Returns `Union{Ok{Bool,WireError},Err{Bool,WireError}}` where `true` signals shutdown.
 """
 function dispatch_shell_message!(
     msg::WireMessage,
@@ -280,16 +298,15 @@ function dispatch_shell_message!(
     callbacks::KernelCallbacks,
     reply_fn::Function,
     publish_fn::Function,
-)::Result
-    return try_wire(:dispatch_error) do
+)::Union{Ok{Bool,WireError},Err{Bool,WireError}}
+    res = try_wire(:dispatch_error) do
         header = JSON3.read(msg.header_json)
         content = JSON3.read(msg.content_json)
         msg_type = String(header.msg_type)
 
-        _emit_status(publish_fn, session, msg.header_json, "busy")
-        should_shutdown = false
+        with_busy_idle(publish_fn, session, msg.header_json) do
+            should_shutdown = false
 
-        try
             if msg_type == "kernel_info_request"
                 reply_content = JSON3.write(Dict(
                     "status" => "ok",
@@ -392,12 +409,11 @@ function dispatch_shell_message!(
                 reply_fn(WireMessage(msg.identities, make_header("shutdown_reply", session), msg.header_json, "{}", reply_content))
                 should_shutdown = true
             end
-        finally
-            _emit_status(publish_fn, session, msg.header_json, "idle")
-        end
 
-        should_shutdown
+            should_shutdown
+        end
     end
+    return is_ok(res) ? Ok{Bool,WireError}(unwrap(res)::Bool) : Err{Bool,WireError}(unwrap_err(res)::WireError)
 end
 
 function _send_multipart(sock::ZMQ.Socket, frames::Vector{Vector{UInt8}})
